@@ -25,6 +25,9 @@ use crate::platform::{
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 const STAGING_MARKER: &str = ".targetwarden-reap.";
 const PIN_MARKER_FILE: &str = ".targetwarden-pin";
+/// Maximum number of incremental session `s-*.lock` file descriptors held open simultaneously so
+/// pruning or evicting targets with thousands of stale sessions never hits `EMFILE`.
+const HELD_SESSION_LOCK_CAP: usize = 64;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ExecutionOutcome {
@@ -603,51 +606,107 @@ fn execute_prune_incremental(
     let profile_dir = target_root.join(profile_rel);
     let inc_root = profile_dir.join("incremental");
 
-    // Collect both profile locks AND all relevant `s-*.lock` files for sorted non-blocking acquisition.
-    let mut all_locks: Vec<PathBuf> = profile_locks.to_vec();
+    // Collect all relevant `s-*.lock` paths across removals.
+    let mut session_locks: Vec<PathBuf> = Vec::new();
     for removal in removals {
-        match removal {
-            IncrementalRemoval::WholeCrateDir { dir_name, .. } => {
-                let crate_path = inc_root.join(dir_name.as_str());
-                if let Ok(entries) = fs::read_dir(&crate_path) {
-                    for entry in entries.flatten() {
-                        if let Some(name) = entry.file_name().to_str()
-                            && name.starts_with("s-")
-                            && name.ends_with(".lock")
-                        {
-                            all_locks.push(entry.path());
-                        }
-                    }
-                }
-            }
-            IncrementalRemoval::SingleSession {
-                crate_dir,
-                lock_file: Some(lf),
-                ..
-            } => {
-                all_locks.push(inc_root.join(crate_dir.as_str()).join(lf.as_str()));
-            }
-            IncrementalRemoval::SingleSession {
-                crate_dir,
-                session_dir,
-                lock_file: None,
-                ..
-            } => {
-                if let Some((prefix, _)) = session_dir.rsplit_once('-') {
-                    all_locks.push(
-                        inc_root
-                            .join(crate_dir.as_str())
-                            .join(format!("{prefix}.lock")),
-                    );
-                }
-            }
-        }
+        collect_removal_session_locks(&inc_root, removal, &mut session_locks);
     }
 
-    let held_locks = match acquire_sorted_locks(&all_locks, platform) {
+    if profile_locks.len().saturating_add(session_locks.len()) <= HELD_SESSION_LOCK_CAP {
+        let mut all_locks: Vec<PathBuf> =
+            Vec::with_capacity(profile_locks.len() + session_locks.len());
+        all_locks.extend_from_slice(profile_locks);
+        all_locks.extend(session_locks);
+
+        let held_locks = match acquire_sorted_locks(&all_locks, platform) {
+            Ok(locks) => locks,
+            Err(outcome) => return (outcome, 0, 0),
+        };
+
+        if let Err(outcome) = revalidate_target_under_lock(
+            target_root,
+            target_dev,
+            target_ino,
+            &inc_root,
+            expected_inc_root_mtime_unix,
+            Some(expected_target_activity_unix),
+            worktree_root,
+            platform,
+            |proc_snap| {
+                has_hard_blocked_process_for_target(
+                    proc_snap,
+                    target_root,
+                    worktree_root,
+                    &inc_root,
+                )
+            },
+        ) {
+            release_locks(held_locks);
+            return (outcome, 0, 0);
+        }
+
+        if incremental_mtime_advanced(&inc_root, removals, expected_activity_unix) {
+            release_locks(held_locks);
+            return (
+                ActionOutcome::SkippedRevalidateChanged {
+                    reason: CompactString::new("incremental_mtime_advanced"),
+                },
+                0,
+                0,
+            );
+        }
+
+        let staging_dir = match create_internal_staging_dir(target_root, target_dev) {
+            Ok(dir) => dir,
+            Err(error) => {
+                release_locks(held_locks);
+                return (
+                    ActionOutcome::Failed {
+                        error: CompactString::from(error.to_string()),
+                    },
+                    0,
+                    0,
+                );
+            }
+        };
+
+        let mut moved_count: u32 = 0;
+        let mut moved_bytes: u64 = 0;
+        let mut move_error: Option<String> = None;
+
+        stage_incremental_removals(
+            &inc_root,
+            &staging_dir,
+            removals,
+            0,
+            &mut moved_count,
+            &mut moved_bytes,
+            &mut move_error,
+        );
+
+        release_locks(held_locks);
+
+        return finish_incremental_staging(
+            &staging_dir,
+            target_dev,
+            moved_count,
+            moved_bytes,
+            move_error,
+            None,
+        );
+    }
+
+    // Large-workspace path: hold O(1) profile locks continuously, verify every `s-*.lock`
+    // uncontested with O(1) FDs before any mutation, then stage removals in bounded-FD batches.
+    let profile_held = match acquire_sorted_locks(profile_locks, platform) {
         Ok(locks) => locks,
         Err(outcome) => return (outcome, 0, 0),
     };
+
+    if let Err(outcome) = probe_locks_uncontested(&session_locks, platform) {
+        release_locks(profile_held);
+        return (outcome, 0, 0);
+    }
 
     if let Err(outcome) = revalidate_target_under_lock(
         target_root,
@@ -662,12 +721,12 @@ fn execute_prune_incremental(
             has_hard_blocked_process_for_target(proc_snap, target_root, worktree_root, &inc_root)
         },
     ) {
-        release_locks(held_locks);
+        release_locks(profile_held);
         return (outcome, 0, 0);
     }
 
     if incremental_mtime_advanced(&inc_root, removals, expected_activity_unix) {
-        release_locks(held_locks);
+        release_locks(profile_held);
         return (
             ActionOutcome::SkippedRevalidateChanged {
                 reason: CompactString::new("incremental_mtime_advanced"),
@@ -680,7 +739,7 @@ fn execute_prune_incremental(
     let staging_dir = match create_internal_staging_dir(target_root, target_dev) {
         Ok(dir) => dir,
         Err(error) => {
-            release_locks(held_locks);
+            release_locks(profile_held);
             return (
                 ActionOutcome::Failed {
                     error: CompactString::from(error.to_string()),
@@ -694,19 +753,128 @@ fn execute_prune_incremental(
     let mut moved_count: u32 = 0;
     let mut moved_bytes: u64 = 0;
     let mut move_error: Option<String> = None;
+    let mut contested_outcome: Option<ActionOutcome> = None;
 
-    stage_incremental_removals(
-        &inc_root,
+    let mut cursor = 0usize;
+    let mut batch_locks: Vec<PathBuf> = Vec::with_capacity(HELD_SESSION_LOCK_CAP);
+    let mut item_locks: Vec<PathBuf> = Vec::new();
+    while cursor < removals.len() {
+        let batch_start = cursor;
+        batch_locks.clear();
+        while cursor < removals.len() {
+            item_locks.clear();
+            collect_removal_session_locks(&inc_root, &removals[cursor], &mut item_locks);
+            if !batch_locks.is_empty()
+                && batch_locks.len().saturating_add(item_locks.len()) > HELD_SESSION_LOCK_CAP
+            {
+                break;
+            }
+            batch_locks.append(&mut item_locks);
+            cursor += 1;
+            if batch_locks.len() >= HELD_SESSION_LOCK_CAP {
+                break;
+            }
+        }
+
+        let batch = &removals[batch_start..cursor];
+        let batch_held = if batch_locks.len() <= HELD_SESSION_LOCK_CAP {
+            match acquire_sorted_locks(&batch_locks, platform) {
+                Ok(locks) => locks,
+                Err(outcome) => {
+                    contested_outcome = Some(outcome);
+                    break;
+                }
+            }
+        } else {
+            // Single WholeCrateDir holding > HELD_SESSION_LOCK_CAP stale lock files: probe each
+            // lock with O(1) FDs while profile_held remains locked before staging the directory.
+            if let Err(outcome) = probe_locks_uncontested(&batch_locks, platform) {
+                contested_outcome = Some(outcome);
+                break;
+            }
+            Vec::new()
+        };
+
+        stage_incremental_removals(
+            &inc_root,
+            &staging_dir,
+            batch,
+            batch_start,
+            &mut moved_count,
+            &mut moved_bytes,
+            &mut move_error,
+        );
+        release_locks(batch_held);
+
+        if move_error.is_some() {
+            break;
+        }
+    }
+
+    release_locks(profile_held);
+
+    finish_incremental_staging(
         &staging_dir,
-        removals,
-        &mut moved_count,
-        &mut moved_bytes,
-        &mut move_error,
-    );
+        target_dev,
+        moved_count,
+        moved_bytes,
+        move_error,
+        contested_outcome,
+    )
+}
 
-    release_locks(held_locks);
+fn collect_removal_session_locks(
+    inc_root: &Path,
+    removal: &IncrementalRemoval,
+    out: &mut Vec<PathBuf>,
+) {
+    match removal {
+        IncrementalRemoval::WholeCrateDir { dir_name, .. } => {
+            let crate_path = inc_root.join(dir_name.as_str());
+            if let Ok(entries) = fs::read_dir(&crate_path) {
+                for entry in entries.flatten() {
+                    if let Some(name) = entry.file_name().to_str()
+                        && name.starts_with("s-")
+                        && name.ends_with(".lock")
+                    {
+                        out.push(entry.path());
+                    }
+                }
+            }
+        }
+        IncrementalRemoval::SingleSession {
+            crate_dir,
+            lock_file: Some(lf),
+            ..
+        } => {
+            out.push(inc_root.join(crate_dir.as_str()).join(lf.as_str()));
+        }
+        IncrementalRemoval::SingleSession {
+            crate_dir,
+            session_dir,
+            lock_file: None,
+            ..
+        } => {
+            if let Some((prefix, _)) = session_dir.rsplit_once('-') {
+                out.push(
+                    inc_root
+                        .join(crate_dir.as_str())
+                        .join(format!("{prefix}.lock")),
+                );
+            }
+        }
+    }
+}
 
-    if let Err(rm_err) = remove_tree_safe(&staging_dir, target_dev) {
+fn finish_incremental_staging(
+    staging_dir: &Path,
+    target_dev: u64,
+    moved_count: u32,
+    moved_bytes: u64,
+    move_error: Option<String>,
+    contested_outcome: Option<ActionOutcome>,
+) -> (ActionOutcome, u32, u64) {
+    if let Err(rm_err) = remove_tree_safe(staging_dir, target_dev) {
         return (
             ActionOutcome::Failed {
                 error: CompactString::from(format!(
@@ -728,6 +896,9 @@ fn execute_prune_incremental(
         );
     }
     if moved_count == 0 {
+        if let Some(outcome) = contested_outcome {
+            return (outcome, 0, 0);
+        }
         return (
             ActionOutcome::SkippedRevalidateChanged {
                 reason: CompactString::new("incremental_entries_already_absent"),
@@ -770,9 +941,30 @@ fn execute_evict_target(
         );
     };
 
-    let held_locks = match acquire_sorted_locks(all_locks, platform) {
-        Ok(locks) => locks,
-        Err(outcome) => return (outcome, 0, 0),
+    let (held_locks, probed_session_locks) = if all_locks.len() <= HELD_SESSION_LOCK_CAP {
+        match acquire_sorted_locks(all_locks, platform) {
+            Ok(locks) => (locks, Vec::new()),
+            Err(outcome) => return (outcome, 0, 0),
+        }
+    } else {
+        let mut anchor_locks = Vec::new();
+        let mut session_locks = Vec::new();
+        for lock in all_locks {
+            if is_incremental_session_lock(lock) {
+                session_locks.push(lock.clone());
+            } else {
+                anchor_locks.push(lock.clone());
+            }
+        }
+        let held = match acquire_sorted_locks(&anchor_locks, platform) {
+            Ok(locks) => locks,
+            Err(outcome) => return (outcome, 0, 0),
+        };
+        if let Err(outcome) = probe_locks_uncontested(&session_locks, platform) {
+            release_locks(held);
+            return (outcome, 0, 0);
+        }
+        (held, session_locks)
     };
 
     if let Err(outcome) = revalidate_target_under_lock(
@@ -786,6 +978,13 @@ fn execute_evict_target(
         platform,
         |proc_snap| has_any_process_for_eviction(proc_snap, target_root, worktree_root),
     ) {
+        release_locks(held_locks);
+        return (outcome, 0, 0);
+    }
+
+    if !probed_session_locks.is_empty()
+        && let Err(outcome) = probe_locks_uncontested(&probed_session_locks, platform)
+    {
         release_locks(held_locks);
         return (outcome, 0, 0);
     }
@@ -890,6 +1089,48 @@ fn has_any_process_for_eviction(
         }
     }
     None
+}
+
+fn is_incremental_session_lock(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.starts_with("s-") && name.ends_with(".lock"))
+}
+
+fn probe_locks_uncontested(
+    lock_paths: &[PathBuf],
+    platform: &impl Platform,
+) -> Result<(), ActionOutcome> {
+    let mut sorted: Vec<&Path> = lock_paths.iter().map(PathBuf::as_path).collect();
+    sorted.sort();
+    sorted.dedup();
+
+    for lock_path in sorted {
+        match platform.try_lock_readonly(lock_path) {
+            Ok(LockProbe::Acquired(file)) => {
+                let _ = file.unlock();
+                drop(file);
+            }
+            Ok(LockProbe::NotFound) => {}
+            Ok(LockProbe::Contested) => {
+                return Err(ActionOutcome::SkippedContested {
+                    reason: CompactString::from(format!(
+                        "lock_busy:{}",
+                        lock_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("lock")
+                    )),
+                });
+            }
+            Err(error) => {
+                return Err(ActionOutcome::SkippedContested {
+                    reason: CompactString::from(format!("lock_probe_error:{error}")),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn release_locks(held: Vec<File>) {
@@ -1578,6 +1819,7 @@ fn stage_incremental_removals(
     inc_root: &Path,
     staging_dir: &Path,
     removals: &[IncrementalRemoval],
+    idx_offset: usize,
     moved_count: &mut u32,
     moved_bytes: &mut u64,
     move_error: &mut Option<String>,
@@ -1612,7 +1854,8 @@ fn stage_incremental_removals(
 
         let mut cached_crate: Option<(&str, std::os::fd::OwnedFd)> = None;
         let mut dst_buf = String::with_capacity(32);
-        for (idx, removal) in removals.iter().enumerate() {
+        for (rel_idx, removal) in removals.iter().enumerate() {
+            let idx = idx_offset + rel_idx;
             match removal {
                 IncrementalRemoval::WholeCrateDir {
                     dir_name,
@@ -1689,7 +1932,8 @@ fn stage_incremental_removals(
     }
     #[cfg(not(unix))]
     {
-        for (idx, removal) in removals.iter().enumerate() {
+        for (rel_idx, removal) in removals.iter().enumerate() {
+            let idx = idx_offset + rel_idx;
             match removal {
                 IncrementalRemoval::WholeCrateDir {
                     dir_name,
@@ -3630,5 +3874,242 @@ mod tests {
 
         // Live unit untouched
         assert!(deps.join("liblive-4444444444444444.rlib").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prune_incremental_batches_large_session_lock_sets_with_bounded_concurrent_fds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::HELD_SESSION_LOCK_CAP;
+
+        struct BoundedLockTrackingPlatform {
+            now: u64,
+            tracked_locks: Vec<PathBuf>,
+            calls: AtomicUsize,
+            peak_held: AtomicUsize,
+        }
+
+        impl BoundedLockTrackingPlatform {
+            fn sample_held(&self) {
+                let mut held = 0usize;
+                for path in &self.tracked_locks {
+                    if let Ok(file) = fs::File::open(path) {
+                        match file.try_lock() {
+                            Ok(()) => {
+                                let _ = file.unlock();
+                            }
+                            Err(std::fs::TryLockError::WouldBlock) => {
+                                held += 1;
+                            }
+                            Err(std::fs::TryLockError::Error(_)) => {}
+                        }
+                    }
+                }
+                self.peak_held.fetch_max(held, Ordering::SeqCst);
+            }
+        }
+
+        impl Platform for BoundedLockTrackingPlatform {
+            fn euid(&self) -> Result<u32, AppError> {
+                Ok(501)
+            }
+            fn now_unix(&self) -> u64 {
+                self.now
+            }
+            fn disk_stats(&self, volume: &Path) -> Result<DiskStats, AppError> {
+                Ok(DiskStats {
+                    mount: volume.to_path_buf(),
+                    total_bytes: 460 * GIB,
+                    free_bytes: 100 * GIB,
+                    local_snapshots: Some(vec![]),
+                })
+            }
+            fn process_snapshot(&self) -> Result<ProcessSnapshot, AppError> {
+                Ok(ProcessSnapshot::empty(self.now, std::process::id()))
+            }
+            fn mount_table(&self) -> Result<Vec<MountEntry>, AppError> {
+                Ok(vec![MountEntry {
+                    source: CompactString::new("/dev/disk3s5"),
+                    mount_point: PathBuf::from("/"),
+                    fstype: CompactString::new("apfs"),
+                }])
+            }
+            fn run_git(&self, _cwd: &Path, _args: &[&str]) -> Result<CommandOutput, AppError> {
+                Err(AppError::CommandFailed {
+                    program: "git",
+                    message: "unused".to_owned(),
+                })
+            }
+            fn try_lock_readonly(&self, path: &Path) -> Result<LockProbe, AppError> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n.is_multiple_of(32) || n + 1 >= self.tracked_locks.len() {
+                    self.sample_held();
+                }
+                RealLockTestPlatform { now: self.now }.try_lock_readonly(path)
+            }
+            fn run_launchctl(&self, _args: &[&str]) -> Result<CommandOutput, AppError> {
+                Err(AppError::CommandFailed {
+                    program: "launchctl",
+                    message: "unused".to_owned(),
+                })
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let root = base.join("target");
+        let debug = root.join("debug");
+        let crate_dir = debug.join("incremental/huge_crate-0123456789abc");
+        fs::create_dir_all(&crate_dir).unwrap();
+        let profile_lock = debug.join(".cargo-build-lock");
+        fs::write(&profile_lock, b"").unwrap();
+
+        let session_count = HELD_SESSION_LOCK_CAP * 2 + 22; // 150 sessions > batch cap
+        let mut removals = Vec::with_capacity(session_count);
+        let mut tracked_locks = Vec::with_capacity(session_count + 1);
+        tracked_locks.push(profile_lock.clone());
+
+        for i in 0..session_count {
+            let prefix = format!("s-sess{i:04}-abcd");
+            let sess_name = format!("{prefix}-final");
+            let lock_name = format!("{prefix}.lock");
+            fs::create_dir_all(crate_dir.join(&sess_name)).unwrap();
+            fs::write(crate_dir.join(&sess_name).join("dep-graph.bin"), b"data").unwrap();
+            let lock_path = crate_dir.join(&lock_name);
+            fs::write(&lock_path, b"").unwrap();
+            tracked_locks.push(lock_path);
+            removals.push(IncrementalRemoval::SingleSession {
+                crate_dir: CompactString::new("huge_crate-0123456789abc"),
+                session_dir: CompactString::from(sess_name),
+                lock_file: Some(CompactString::from(lock_name)),
+                allocated_bytes: 4096,
+            });
+        }
+
+        let tmeta = fs::symlink_metadata(&root).unwrap();
+        let (dev, ino) = (meta_dev(&tmeta), meta_ino(&tmeta));
+        let future_mtime = meta_mtime_unix(&tmeta) + 1000;
+        let mut plocks = SmallVec::new();
+        plocks.push(profile_lock);
+
+        let action = ReclaimAction::PruneIncremental {
+            target_root: root,
+            target_dev: dev,
+            target_ino: ino,
+            expected_inc_root_mtime_unix: future_mtime,
+            expected_activity_unix: future_mtime,
+            expected_target_activity_unix: future_mtime,
+            worktree_root: None,
+            profile_rel: PathBuf::from("debug"),
+            profile_locks: plocks,
+            removals,
+            estimated_allocated_bytes: (session_count as u64) * 4096,
+        };
+
+        // 1. Live lock on the LAST session aborts atomically before moving a single earlier batch.
+        let last_lock = tracked_locks.last().unwrap().clone();
+        let holder = fs::File::open(&last_lock).unwrap();
+        holder.try_lock().unwrap();
+
+        let plat_blocked = BoundedLockTrackingPlatform {
+            now: future_mtime,
+            tracked_locks: tracked_locks.clone(),
+            calls: AtomicUsize::new(0),
+            peak_held: AtomicUsize::new(0),
+        };
+        let blocked = execute_action(&action, &plat_blocked, DiskPressure::Critical, false);
+        assert!(
+            matches!(blocked.outcome, ActionOutcome::SkippedContested { .. }),
+            "expected SkippedContested when final session lock is held, got {:?}",
+            blocked.outcome
+        );
+        assert!(crate_dir.join("s-sess0000-abcd-final").exists());
+        assert!(
+            crate_dir
+                .join(format!("s-sess{:04}-abcd-final", session_count - 1))
+                .exists()
+        );
+        holder.unlock().unwrap();
+        drop(holder);
+
+        // 2. Once uncontested, all 150 sessions are pruned while peak held locks stays bounded.
+        let plat_ok = BoundedLockTrackingPlatform {
+            now: future_mtime,
+            tracked_locks,
+            calls: AtomicUsize::new(0),
+            peak_held: AtomicUsize::new(0),
+        };
+        let applied = execute_action(&action, &plat_ok, DiskPressure::Critical, false);
+        assert_eq!(applied.outcome, ActionOutcome::Applied);
+        assert_eq!(applied.units_removed, u32::try_from(session_count).unwrap());
+        assert!(
+            plat_ok.peak_held.load(Ordering::SeqCst) <= HELD_SESSION_LOCK_CAP + 2,
+            "peak concurrent held locks {} exceeded cap {}",
+            plat_ok.peak_held.load(Ordering::SeqCst),
+            HELD_SESSION_LOCK_CAP + 2
+        );
+        for i in 0..session_count {
+            assert!(!crate_dir.join(format!("s-sess{i:04}-abcd-final")).exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn evict_target_probes_large_incremental_lock_sets_without_holding_all_session_fds() {
+        use super::HELD_SESSION_LOCK_CAP;
+        use crate::model::EvictRule;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let root = base.join("target");
+        let inc_dir = root.join("debug/incremental/app-deadbeef");
+        fs::create_dir_all(&inc_dir).unwrap();
+        let root_lock = root.join(".cargo-lock");
+        fs::write(&root_lock, b"").unwrap();
+
+        let lock_count = HELD_SESSION_LOCK_CAP * 2 + 10;
+        let mut all_locks = Vec::with_capacity(lock_count + 1);
+        all_locks.push(root_lock);
+        for i in 0..lock_count {
+            let p = inc_dir.join(format!("s-evict{i:04}-abcd.lock"));
+            fs::write(&p, b"").unwrap();
+            all_locks.push(p);
+        }
+
+        let tmeta = fs::symlink_metadata(&root).unwrap();
+        let (dev, ino) = (meta_dev(&tmeta), meta_ino(&tmeta));
+        let future_mtime = meta_mtime_unix(&tmeta) + 1000;
+        let platform = RealLockTestPlatform { now: future_mtime };
+
+        let action = ReclaimAction::EvictTarget {
+            rule: EvictRule::R5PressureLru,
+            target_root: root.clone(),
+            target_dev: dev,
+            target_ino: ino,
+            expected_root_mtime_unix: future_mtime,
+            expected_activity_unix: future_mtime,
+            worktree_root: None,
+            all_locks: all_locks.clone(),
+            estimated_allocated_bytes: 8192,
+            reason: CompactString::new("pressure_lru"),
+        };
+
+        // Contested late incremental lock blocks eviction
+        let last = all_locks.last().unwrap();
+        let holder = fs::File::open(last).unwrap();
+        holder.try_lock().unwrap();
+        let r_blocked = execute_action(&action, &platform, DiskPressure::Critical, false);
+        assert!(matches!(
+            r_blocked.outcome,
+            ActionOutcome::SkippedContested { .. }
+        ));
+        assert!(root.exists());
+        holder.unlock().unwrap();
+        drop(holder);
+
+        // Once released, eviction succeeds cleanly
+        let r_ok = execute_action(&action, &platform, DiskPressure::Critical, false);
+        assert_eq!(r_ok.outcome, ActionOutcome::Applied);
+        assert!(!root.exists());
     }
 }

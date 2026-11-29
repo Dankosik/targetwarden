@@ -20,6 +20,35 @@ use crate::model::{
 
 pub(crate) const DEFAULT_VOLUME_MOUNT: &str = "/System/Volumes/Data";
 
+#[cfg(unix)]
+const TARGET_NOFILE_SOFT_LIMIT: u64 = 8192;
+
+/// Raise the process soft `RLIMIT_NOFILE` up to `8192` (clamped to the current hard limit) so
+/// LaunchAgents launched with macOS's default 256-FD soft limit avoid `EMFILE` on large workspaces.
+#[cfg(unix)]
+pub(crate) fn raise_nofile_soft_limit() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let current = getrlimit(Resource::Nofile);
+    let desired = match current.maximum {
+        Some(hard) => TARGET_NOFILE_SOFT_LIMIT.min(hard),
+        None => TARGET_NOFILE_SOFT_LIMIT,
+    };
+    if current.current.is_some_and(|soft| soft >= desired) {
+        return;
+    }
+    let _ = setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: Some(desired),
+            maximum: current.maximum,
+        },
+    );
+}
+
+#[cfg(not(unix))]
+pub(crate) fn raise_nofile_soft_limit() {}
+
 #[cfg(target_os = "macos")]
 const LSOF_TIMEOUT_SECS: u64 = 20;
 #[cfg(target_os = "macos")]
@@ -1679,5 +1708,32 @@ com.apple.os.update-ZZZ
         let lookalike = normalize_macos_system_symlinks_cow(Path::new("/tmpfoo/bar"));
         assert!(matches!(lookalike, Cow::Borrowed(_)));
         assert_eq!(lookalike.as_ref(), Path::new("/tmpfoo/bar"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn raise_nofile_soft_limit_lifts_soft_rlimit_toward_target_without_lowering() {
+        use rustix::process::{Resource, getrlimit};
+
+        use super::{TARGET_NOFILE_SOFT_LIMIT, raise_nofile_soft_limit};
+
+        let before = getrlimit(Resource::Nofile);
+        raise_nofile_soft_limit();
+        let after = getrlimit(Resource::Nofile);
+
+        let expected_floor = match before.maximum {
+            Some(hard) => TARGET_NOFILE_SOFT_LIMIT.min(hard),
+            None => TARGET_NOFILE_SOFT_LIMIT,
+        };
+        if let Some(before_soft) = before.current {
+            assert!(
+                after.current.is_some_and(|soft| soft >= before_soft),
+                "must never lower soft NOFILE: before={before:?} after={after:?}"
+            );
+        }
+        assert!(
+            after.current.is_some_and(|soft| soft >= expected_floor),
+            "expected soft NOFILE >= {expected_floor}, got {after:?}"
+        );
     }
 }
