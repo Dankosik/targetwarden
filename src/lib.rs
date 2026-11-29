@@ -45,6 +45,7 @@ const INVENTORY_CACHE_MAX_AGE_SECS: u64 = 3600;
 
 /// Parse CLI arguments, run the requested command once (or loop in `watch`), and map exit status.
 pub fn run() -> ExitCode {
+    platform::raise_nofile_soft_limit();
     // Bare `targetwarden watch` skips `clap` and `stdout` locking (~2-5 MiB RSS).
     if is_bare_watch_invocation() {
         return map_exit_result(run_watch_command(None, &[], false));

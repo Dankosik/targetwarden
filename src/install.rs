@@ -34,7 +34,8 @@ pub(crate) struct UninstallOutcome {
 }
 
 /// Pure LaunchAgent plist renderer (`Nice = 10`, `Aqua`, `ThrottleInterval = 60`,
-/// deliberately omitting `ProcessType=Background` and `LowPriorityIO`).
+/// `SoftResourceLimits.NumberOfFiles = 8192`, deliberately omitting `ProcessType=Background` and
+/// `LowPriorityIO`).
 pub(crate) fn render_plist(
     exe: &Path,
     home: &Path,
@@ -91,6 +92,11 @@ pub(crate) fn render_plist(
     <integer>60</integer>
     <key>Nice</key>
     <integer>10</integer>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>8192</integer>
+    </dict>
     <key>EnvironmentVariables</key>
     <dict>
         <key>MallocSpaceEfficient</key>
@@ -410,6 +416,9 @@ mod tests {
         assert!(xml.contains("<key>KeepAlive</key>\n    <true/>"));
         assert!(xml.contains("<key>ThrottleInterval</key>\n    <integer>60</integer>"));
         assert!(xml.contains("<key>Nice</key>\n    <integer>10</integer>"));
+        assert!(xml.contains(
+            "<key>SoftResourceLimits</key>\n    <dict>\n        <key>NumberOfFiles</key>\n        <integer>8192</integer>\n    </dict>"
+        ));
         assert!(xml.contains("<key>MallocSpaceEfficient</key>\n        <string>1</string>"));
         assert!(xml.contains(expected_log));
 
