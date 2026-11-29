@@ -7,6 +7,22 @@ section of the tagged version as its release notes.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-29
+
+### Fixed
+
+- Prevent `EMFILE` (`Too many open files`) lock-probe failures during `R3`
+  `incremental/` pruning and full-target eviction on workspaces with hundreds or
+  thousands of stale incremental session lock files: hold `O(1)` root/profile
+  locks continuously, probe `s-*.lock` files uncontested with `O(1)` open file
+  descriptors before mutating, and stage `incremental/` removals in bounded
+  batches (`<= 64` held session locks) with globally unique staging names.
+- Raise the process soft `RLIMIT_NOFILE` up to `min(hard, 8192)` on Unix startup
+  (using `rustix`, preserving `unsafe_code = "forbid"`) and configure
+  `SoftResourceLimits.NumberOfFiles = 8192` in the rendered macOS LaunchAgent
+  plist so background `watch` runs are no longer constrained to launchd's
+  default 256-FD soft limit.
+
 ## [0.1.2] - 2026-11-28
 
 ### Changed
@@ -83,7 +99,8 @@ section of the tagged version as its release notes.
 - Native macOS release archives (`aarch64-apple-darwin`, `x86_64-apple-darwin`),
   `SHA256SUMS`, build provenance attestations, and `install.sh`.
 
-[Unreleased]: https://github.com/Dankosik/targetwarden/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Dankosik/targetwarden/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/Dankosik/targetwarden/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Dankosik/targetwarden/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Dankosik/targetwarden/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Dankosik/targetwarden/releases/tag/v0.1.0
