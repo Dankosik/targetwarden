@@ -28,30 +28,17 @@ a mandatory stage. Useful combinations are allowed without loading every neighbo
 
 | Decision | Skill |
 | --- | --- |
-| Implement requested behavior | [rust-implement](../.agents/skills/rust-implement/SKILL.md) |
-| Write, edit, or refactor Rust modules cleanly | [rust-coder](../.agents/skills/rust-coder/SKILL.md) |
-| Representation, borrowing, traits, transformations | [rust-idiomatic](../.agents/skills/rust-idiomatic/SKILL.md) |
-| Responsibilities and useful module boundaries | [rust-design](../.agents/skills/rust-design/SKILL.md) |
-| Deletion test, seam depth, avoiding wrappers | [rust-structural-quality](../.agents/skills/rust-structural-quality/SKILL.md) |
-| Read-only code/diff falsification review | [rust-review](../.agents/skills/rust-review/SKILL.md) |
-| Grammar, configuration precedence, terminal/output interface | [rust-cli-interface](../.agents/skills/rust-cli-interface/SKILL.md) |
-| Configuration keys, defaults, TOML/env precedence | [rust-config](../.agents/skills/rust-config/SKILL.md) |
-| Error distinctions, diagnostics, partial success, status | [rust-errors](../.agents/skills/rust-errors/SKILL.md) |
-| Untrusted paths, symlinks, mounts, subprocess/escaping safety | [rust-security](../.agents/skills/rust-security/SKILL.md) |
-| Traversal/subprocess budgets, lock contention, `watch` drain | [rust-reliability](../.agents/skills/rust-reliability/SKILL.md) |
-| Byte flow, buffering, record boundaries, fallible I/O | [rust-io](../.agents/skills/rust-io/SKILL.md) |
-| File identity, traversal, replacement, preservation | [rust-filesystem](../.agents/skills/rust-filesystem/SKILL.md) |
-| Child arguments, pipes, termination, reaping | [rust-processes](../.agents/skills/rust-processes/SKILL.md) |
-| Admission, task ownership, cancellation, joining | [rust-concurrency](../.agents/skills/rust-concurrency/SKILL.md) |
-| Retained owners, growing buffers, memory bounds | [rust-memory](../.agents/skills/rust-memory/SKILL.md) |
-| Workload timing, profiling, benchmark comparisons | [rust-performance](../.agents/skills/rust-performance/SKILL.md) |
-| An uncertain defect or causal explanation | [rust-debugging](../.agents/skills/rust-debugging/SKILL.md) |
-| Function/parser/I/O-double behavior | [rust-testing](../.agents/skills/rust-testing/SKILL.md) |
-| Executable wiring, status, real pipes or terminals | [rust-cli-testing](../.agents/skills/rust-cli-testing/SKILL.md) |
-| Verification boundaries and evidence claims | [rust-verification](../.agents/skills/rust-verification/SKILL.md) |
-| Cargo resolution, features, toolchain, build profile | [rust-build](../.agents/skills/rust-build/SKILL.md) |
-| Choosing crates vs custom code (`Cargo.toml` / `deny.toml`) | [rust-dependencies](../.agents/skills/rust-dependencies/SKILL.md) |
-| Artifact compatibility and delivery | [rust-distribution](../.agents/skills/rust-distribution/SKILL.md) |
+| Deep modules, Deletion Test, Design It Twice, script/CI verification | [engineering-craft](../.agents/skills/engineering-craft/SKILL.md) |
+| Write, design, or refactor Rust modules, types, ownership, errors, and pipeline | [rust-coder](../.agents/skills/rust-coder/SKILL.md) |
+| Choosing or upgrading crates, features, MSRV, edition, vendor forks | [rust-dependencies](../.agents/skills/rust-dependencies/SKILL.md) |
+| Minimal proving layers, Mutation Mental Test, doctests, determinism | [rust-testing](../.agents/skills/rust-testing/SKILL.md) |
+| Causal defect diagnosis, flaky tests, borrow/lifetime traces | [rust-debugging](../.agents/skills/rust-debugging/SKILL.md) |
+| Profiling, tail latency, memory/RSS, allocations, hot-path idioms | [rust-performance](../.agents/skills/rust-performance/SKILL.md) |
+| Untrusted paths, symlinks, subprocesses, redaction, bounds | [rust-security](../.agents/skills/rust-security/SKILL.md) |
+| Independent two-axis falsification review (`PASS`/`FAIL`) | [rust-review](../.agents/skills/rust-review/SKILL.md) |
+| Async Tokio cancellation/timers/locks (only if async is introduced) | [rust-tokio](../.agents/skills/rust-tokio/SKILL.md) |
+| HTTP/Axum APIs (only if an HTTP boundary is introduced) | [rust-http-api](../.agents/skills/rust-http-api/SKILL.md) |
+| PostgreSQL/SQLx boundaries (only if a database is introduced) | [rust-postgres](../.agents/skills/rust-postgres/SKILL.md) |
 
 Repository contracts constrain reusable advice. Keep template-specific policy in
 maintained instructions rather than editing vendored skills. Explicitly revising
@@ -109,8 +96,8 @@ commit, and SHA-256 inventory. Skills are available offline; startup must not fe
 a moving branch. Update from a reviewed local checkout with a full commit:
 
 ```sh
-python3 scripts/sync_skills.py --source ../rust-cli-skills --revision FULL_COMMIT_SHA --check
-python3 scripts/sync_skills.py --source ../rust-cli-skills --revision FULL_COMMIT_SHA --apply
+python3 scripts/sync_skills.py --source ../production-rust --revision FULL_COMMIT_SHA --check
+python3 scripts/sync_skills.py --source ../production-rust --revision FULL_COMMIT_SHA --apply
 make template-check
 ```
 
@@ -119,10 +106,10 @@ nothing. Apply reads committed blobs, refuses locally changed skills or inventor
 and updates contents and pin together without changing application code. Review
 activation and scope changes as behavior changes, not cosmetic edits.
 
-The inventory contains SKILL.md only. A per-skill upstream LICENSE is omitted
-only when its exact bytes are already preserved in the root LICENSE. Different
-or missing notices require explicit reconciliation. Unknown resources,
-non-regular files, and orphan license directories are rejected. Keep
+The inventory tracks `SKILL.md` and `references/*.md` files. A per-skill upstream
+LICENSE is omitted only when its exact bytes are already preserved in the root
+LICENSE. Different or missing notices require explicit reconciliation. Unknown
+resources, non-regular files, and orphan license directories are rejected. Keep
 [third-party notices](../THIRD_PARTY_NOTICES.md) accurate.
 
 Skill-only updates need template checks, not an invented Rust workload. Add other

@@ -37,7 +37,7 @@ def check(root):
     if not re.fullmatch(r"[0-9a-f]{40}", manifest["revision"]):
         raise ValueError("skills source must identify an immutable commit")
     primary_files = manifest["files"]
-    _check_skill_paths(root, primary_files, r"\.agents/skills/[a-z0-9-]+/SKILL\.md")
+    _check_skill_paths(root, primary_files, r"\.agents/skills/[a-z0-9-]+/(SKILL\.md|references/[a-z0-9-]+\.md)")
 
     sup_path = root / ".agents/skills-service-template.json"
     sup_files = {}
@@ -61,6 +61,7 @@ def check(root):
     # Repository-local Markdown links should not depend on an author's machine.
     docs = [root / name for name in ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md"]]
     docs += list((root / "docs").rglob("*.md")) + list((root / "specs").rglob("*.md"))
+    docs += [root / rel for rel in sorted(primary_files)]
     docs += [root / rel for rel in sorted(sup_files)]
     for path in docs:
         text = path.read_text(encoding="utf-8")

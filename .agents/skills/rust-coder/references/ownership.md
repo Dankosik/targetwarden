@@ -1,158 +1,97 @@
-# Move, borrow, or share for a reason
+# Ownership and resource lifetime
 
-Use this reference when deciding between owned fields, borrowed call views, `mem::replace`, or lock/drop boundaries. **Contracts** asks whether data outlives the call and what happens on every failure or unwind exit.
+Borrow for inspection and move on last use. Keep owned data for stored or spawned work. A clone is justified when two owners still need the value. Preserve a settled API if changing it would save only a cheap clone.
 
-## Stored state versus transient call views
+## Who releases the slot?
 
-Keep owned fields (`String`, `Vec<T>`, `Arc<T>`) on stored state or values crossing `'static` `tokio::spawn` boundaries. Give per-call descriptors—queries, options, or write rows consumed within one call—borrowed views (`Cow<'a, str>`, `&'a [T]`, or `Borrow<T>`) so callers avoid cloning on every invocation.
-
-Weak — forces every caller to allocate `String` keys and values:
+The first task updates its counter only on normal completion. The tag also copies the key after its last use.
 
 ```rust
-struct OwnedQuery {
-    sql: String,
-    params: Vec<(String, String)>,
-}
-```
-
-Strong — borrows literals with zero allocation while accepting dynamic `String` values, and uses `std::borrow::Borrow` rather than private sealed adapter traits:
-
-```rust
-use std::borrow::{Borrow, Cow};
-
-#[derive(Debug)]
-struct Query<'a> {
-    sql: Cow<'a, str>,
-    params: Vec<(Cow<'a, str>, Cow<'a, str>)>,
-}
-
-fn write_all<R, B>(rows: &[R])
-where
-    R: Borrow<B>,
-    B: ?Sized,
-{
-    let _ = rows;
-}
-```
-
-## Exclusive `&mut self`, single lock scope, and zero-waste insert
-
-Drop unnecessary `Rc<RefCell<T>>` or split `Mutex` wrappers to plain `&mut self` (or one `Mutex<Inner>` when concurrent `&self` access is required) so coupled state and logs never race. On fallible inserts, avoid double-cloning keys and return the rejected value inside `Err`, naming read-only accessors without a `get_` prefix:
-
-Weak — splits coupled state across two locks, double-clones the key on insert, drops the caller's `Session` on error, and uses a `get_` prefix:
-
-```rust
-use std::collections::HashMap;
-use std::sync::Mutex;
-
-struct LegacySession {
-    id: String,
-    ttl_secs: u32,
-}
-
-struct SplitRegistry {
-    sessions: Mutex<HashMap<String, LegacySession>>,
-    audit_log: Mutex<Vec<String>>,
-}
-
-impl SplitRegistry {
-    fn register(&self, session: LegacySession) -> Result<(), String> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let id = session.id.clone();
-        if sessions.contains_key(&id) {
-            return Err(id);
-        }
-        sessions.insert(id.clone(), session);
-        drop(sessions);
-        self.audit_log
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(id);
-        Ok(())
-    }
-
-    fn get_session(&self, id: &str) -> Option<u32> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .map(|s| s.ttl_secs)
-    }
-}
-```
-
-Strong — uses plain `&mut self` (keeping state and log consistent without locking), clones the key once only on success, returns the rejected `Session` in `Err`, and borrows `&str` via `session()`:
-
-```rust
-use std::collections::{BTreeMap, VecDeque};
-
-struct Session {
-    id: String,
-    ttl_secs: u32,
-}
-
-struct DuplicateSession(Session);
-
-struct SessionRegistry {
-    sessions: BTreeMap<String, Session>,
-    audit_log: VecDeque<String>,
-}
-
-impl SessionRegistry {
-    fn register(&mut self, session: Session) -> Result<(), DuplicateSession> {
-        if self.sessions.contains_key(&session.id) {
-            return Err(DuplicateSession(session));
-        }
-        self.audit_log.push_back(format!("registered:{}", session.id));
-        self.sessions.insert(session.id.clone(), session);
-        Ok(())
-    }
-
-    fn session(&self, id: &str) -> Option<&Session> {
-        self.sessions.get(id)
-    }
-}
-```
-
-## Prepare-then-commit and dropping outside locks
-
-Borrow retained fields in place for inspection rather than extracting them. Reserve `mem::take` or `mem::replace` for true ownership transfer whose replacement state remains valid on every exit—prepare fallible work first, then commit atomically, and move freed collections or notifications out of the mutex scope before dropping them.
-
-Bind cancel-safe rollback of a slot, leader claim, or permit to `std::mem::DropGuard` so early returns, panics, and dropped operations release automatically while the happy path dismisses the guard cleanly:
-
-```rust
-use std::mem::DropGuard;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct ActiveSlot<'a>(&'a AtomicUsize);
+trait Executor {
+    fn spawn(&self, job: Box<dyn FnOnce() -> usize + Send + 'static>);
+}
 
-impl ActiveSlot<'_> {
-    fn abort(self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
+struct Entry {
+    key: String,
+    label: String,
+}
 
-    fn finish(self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+fn format_tag(prefix: Option<String>, name: &str) -> Entry {
+    let owned = name.trim().to_owned();
+    let label = match prefix {
+        Some(p) => format!("{p}:{owned}"),
+        None => owned.clone(),
+    };
+    Entry {
+        key: owned.clone(),
+        label,
     }
 }
 
-struct OperationLease<'a>(DropGuard<ActiveSlot<'a>, fn(ActiveSlot<'a>)>);
-
-impl<'a> OperationLease<'a> {
-    fn start(slot: ActiveSlot<'a>) -> Self {
-        Self(DropGuard::new(slot, ActiveSlot::abort))
-    }
-
-    fn complete(self) {
-        let slot = DropGuard::dismiss(self.0);
-        slot.finish();
-    }
+fn spawn_work(exec: &impl Executor, in_flight: &Arc<AtomicUsize>, bytes: Vec<u8>) {
+    in_flight.fetch_add(1, Ordering::AcqRel);
+    let counter = Arc::clone(in_flight);
+    exec.spawn(Box::new(move || {
+        let len = bytes.len();
+        counter.fetch_sub(1, Ordering::AcqRel);
+        len
+    }));
 }
 ```
 
-**When to keep owned or explicit:** switch back to owned handles when state crosses `'static` spawns or needs an independent snapshot, do not change a settled borrowing contract merely to avoid a cheap clone, and add an explicit async `close` alongside `Drop` whenever teardown can fail or suspend.
+The second task owns a permit before scheduling. Dropping the task releases it even before the first poll. A separate label still needs its own string.
 
-Sources: [Jon Gjengset, *Rust for Rustaceans* (Ch. 3)](https://nostarch.com/rust-rustaceans), [Mara Bos, *Rust Atomics and Locks* (Ch. 1)](https://marabos.nl/atomics/), [Rust Design Patterns on `mem::replace`](https://rust-unofficial.github.io/patterns/idioms/mem-replace.html), and [Oxide RFD 400](https://rfd.shared.oxide.computer/rfd/400).
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+trait Executor {
+    fn spawn(&self, job: Box<dyn FnOnce() -> usize + Send + 'static>);
+}
+
+struct Entry {
+    key: String,
+    label: String,
+}
+
+struct SlotPermit(Arc<AtomicUsize>);
+
+impl Drop for SlotPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn format_tag(prefix: Option<&str>, name: &str) -> Entry {
+    let owned = name.trim().to_owned();
+    let label = match prefix {
+        Some(p) => format!("{p}:{owned}"),
+        None => owned.clone(),
+    };
+    Entry { key: owned, label }
+}
+
+fn spawn_work(exec: &impl Executor, in_flight: &Arc<AtomicUsize>, bytes: Vec<u8>) {
+    in_flight.fetch_add(1, Ordering::AcqRel);
+    let permit = SlotPermit(Arc::clone(in_flight));
+    exec.spawn(Box::new(move || {
+        let _permit = permit;
+        bytes.len()
+    }));
+}
+```
+
+## Shared work
+
+When can the next operation start? Keep the permit with the work until then. Prefer one owner. A result awaiting publication may need to carry the permit back. Share a permit only when independent parts of one operation can each finish last. See [execution lifetime](../../rust-tokio/references/execution-lifetime.md).
+
+Use `DropGuard` when completion and abandonment differ. Offer explicit async close when teardown can fail or suspend. See [cancellation and leases](../../rust-tokio/references/cancel-and-leases.md).
+
+Borrow disjoint fields directly under `&mut self` or one coherent lock. On frequent hits try `get_mut` before copying a key. Expose read-only streams by reference. Prepare fallible work outside locks. Use `take` or `replace` only when the replacement stays valid on every exit. Drop retired buffers and wake waiters after unlocking.
+
+Use `impl AsRef<Path>` at boundaries with multiple caller types and a concrete `&Path` inside.
+
+Sources: [Jon Gjengset, *Rust for Rustaceans* (Ch. 3)](https://nostarch.com/rust-rustaceans), [Mara Bos, *Rust Atomics and Locks* (Ch. 1)](https://marabos.nl/atomics/), [Oxide RFD 400](https://rfd.shared.oxide.computer/rfd/400).

@@ -1,20 +1,41 @@
 ---
 name: rust-coder
-description: "Execution. Use whenever writing, editing, implementing, or refactoring Rust modules, .rs files, Cargo.toml, or cargo tests to enforce ownership, invariants, control flow, and verification."
+description: >-
+  MANDATORY when writing, designing, or refactoring Rust crates, public APIs, types, errors, or
+  modules: honest type representation, ownership, deep seams, Deletion Test,
+  and Edition 2024 craft.
+license: MIT OR Apache-2.0
 ---
 
 # Rust Coder
 
-**Execution.** Establish the observable result, its invariants, and distinguishable effect outcomes first, then choose representations and operations that make those facts visible. Resolve precedence up front whenever multiple rules apply to the same input or transition. Load matching domain skills before designing code: `rust-idiomatic` for types, options, ownership, and API signatures, `rust-errors` for failure contracts, `rust-concurrency` for synchronous locks and `watch` shutdown coordination (note: `targetwarden` uses a synchronous execution model with no async runtime), `rust-performance` for hot paths, and `rust-structural-quality` for modules, helpers, or wrappers. See [ownership](references/ownership.md), [representation](references/representation.md), [API and traits](references/api-and-traits.md), [error chains](references/error-chains.md), and [hot-path idioms](references/hot-path-idioms.md).
+Write Edition 2024 Rust that a maintainer can read forward. After a call they should know what changed, what they still own and what a failure leaves behind. Fail closed on invalid input and bound the work before refining the expression. Use the simplest form that makes those guarantees clear.
 
-**Boundary completion.** Read the affected owner and its callers against accepted behavior, treating existing code as convention rather than proof that a current defect must stay. Locate composition, configuration, discovery, safety, sweep, execution, and `Platform` owners in the [repository architecture](../../../docs/architecture.md), and complete the full operation through its boundary and failure path.
+The coordinator follows [pipeline.md](references/pipeline.md). Work only on your assigned phase. Keep later rubrics closed. Invoke [engineering-craft](../engineering-craft/SKILL.md) before designing a nontrivial mechanism or public boundary. Check `std`, `Cargo.toml` and [rust-dependencies](../rust-dependencies/SKILL.md) before building a utility.
 
-**Existing guarantees and delegation.** Lean on invariants the representation already enforces—ordering, uniqueness, contiguous storage, or `&mut` exclusivity—before adding manual coordination. Before writing a non-domain parser, scanner, encoder, retry/backoff loop, compact collection, lock/cache wrapper, `Drop` guard, or boilerplate `Default`/`Debug`/delegation impl, check the [library guide](../../../docs/library-guide.md), `std`, and resolved crate features in `Cargo.toml` first. Delegate generic mechanics to an owner with matching inputs, failure precedence, drop timing, time precision, and bytes while keeping domain policy local; consult `rust-dependencies` when enabling features, adding crates, or pinning a boundary divergence with a test, and preserve `unsafe_code = "forbid"` and `std`-only constraints where applicable.
+## Before editing
 
-**Control flow.** Push validation and mode branching to the owning boundary so inner functions run straight-line over already-checked inputs, and make each function body read by its domain role through flat `match` arms, `let ... else`, early returns, `let x = match/if`, and role-accurate names. List every variant explicitly when matching closed domain enums whose additions change handling rather than absorbing future cases into a catch-all arm.
+Use the project's `AGENTS.md` (or matching `rust-*` skills) to find the profiles relevant to the decision at hand. A path match alone doesn't mean the contract is changing. Keep sound code when a different form has no concrete benefit. Open the references that match your change.
 
-**Data flow and refactoring.** Return newly computed values by default, taking `&mut` caller storage when in-place update or buffer reuse is the contract. Iterate at the decision's natural unit—item, window, run, or batch—streaming directly where slice materialization adds only allocation, and separate pure state transitions from I/O (Functional Core / Imperative Shell) when that yields a cleaner, testable core. When refactoring existing code, pin observable behavior and suspicious quirks with tests before changing structure, leave unrelated formatting and untouched lines alone, and remove defects at their cause rather than rewriting around a lint (such as replacing `unwrap()` with `unwrap_or_else(|| panic!(...))`).
+| Decision | Reference |
+| --- | --- |
+| Module boundaries, crate root, wrappers, traits | [Responsibility](references/responsibility.md) |
+| Constructors, limits, decoding, modes and states | [Representation](references/representation.md) |
+| Coordination, locking, effects and branching | [Control flow](references/deep-seams.md) |
+| Borrows, copying, task and resource lifetimes | [Ownership](references/ownership.md) |
+| Names, conversions, bounds and captures | [API and traits](references/api-and-traits.md) |
+| Errors, context, redaction and rejected values | [Errors](references/error-chains.md) |
 
-**Simpler alternatives and races.** Compare the central design choice against the strongest simpler representation satisfying the same contract, keeping only structure that enforces an invariant or cost bound. When an external or destructive effect depends on an earlier check (such as Cargo `flock` probing, `lsof` process validation, or staging renames), identify the lock, revalidation check, and `Drop` guard that keeps the observation valid through execution, preserving failure order, ownership transfer, and completion obligations.
+## What should be visible in the code?
 
-**Verification.** Match repository naming, lint, and comment policies: carry preconditions, effects, failures, and lifetimes in names, types, and tests rather than redundant comments, and delete stale explanatory comments on touched items. Avoid runtime `.unwrap()`, `.expect()`, and `panic!` in production code—propagate typed `Result` or prove invariants in types (using `let _ = writeln!(...)` for infallible `String` formatting). Consult `rust-testing` for proving layers and Mutation Mental Tests, `rust-review` for read-only reviews, and verify edited code passes `make check` (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked --all-targets`, and doctests).
+A caller should see the choice they make. Name distinct roles and modes. Preserve ordinary optional values, stored booleans and immediately unpacked pairs. Give each invariant one owner across all entry points. Validate once before allocation, retain the checked value and commit only what was validated.
+
+Let types, ownership and the standard library express the rules they can enforce directly. Borrow for inspection and move on last use. Keep effects visible, especially the order of validation, mutation and publication. Keep matches over your own variants exhaustive. Preserve failure distinctions, return rejected payloads and keep secrets out of every diagnostic.
+
+Put the public contract before private mechanics. Keep `lib.rs` an index of private modules and explicit named exports. Use domain names, types, assertions and tests to carry meaning. No explanatory comments outside the three exceptions in [Comment hygiene](references/responsibility.md#comment-hygiene). Never introduce `unwrap()`, `expect()` or `panic!` in production libraries.
+
+## Phase briefs
+
+[API design](references/api-architect.md) · [API critique](references/api-critic.md) · [Tests](references/whitebox-test-author.md) · [Mechanism critique](references/mech-critic.md) · [Audit](references/post-green-audit.md) · [Selection](references/design-synthesizer.md) · [Mutation triage](references/mutation-triage.md) · [Revision](references/revision-pass.md)
+
+Meet the assigned verification contract. Standalone crates require formatting, tests and strict library Clippy with pedantic and no-panic lints. The coordinator records edge fixes, reading improvements, independent review and outstanding evidence.

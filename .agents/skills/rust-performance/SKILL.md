@@ -1,18 +1,17 @@
 ---
 name: rust-performance
-description: "Use to assess or measure Rust CLI startup, runtime, throughput, CPU, or I/O concerns, or verify an optimization."
+description: >-
+  Rust profiling and performance verification: tail latency, throughput, allocations, retained
+  memory, mmap vs anonymous RSS, enum/struct layout, hot-path idioms, and build profiles.
+license: MIT OR Apache-2.0
 ---
 
 # Rust Performance
 
-**Evidence.** Identify the requested result: an audit, measurement, or optimization. Define the relevant workload and metric; establish a comparable baseline when measuring a change. Separate startup, time to first result, total runtime, throughput, memory, and binary size. Honor supplied requirements and preserve settled choices outside the requested change; resolve only what the task leaves open.
+Establish the workload, baseline measurement, target metric, and resource bounds before changing code. Growth in `VmRSS` on memory-mapped workloads can reflect page-cache `mmap` pages rather than heap leaks — check anonymous RSS (`RssAnon`) and heap profiles before diagnosing a leak, and remember even anonymous growth alone does not prove an unbounded leak.
 
-For whole-command measurements, measure an optimized executable directly; cargo run adds orchestration and possible build work. Keep toolchain, target, features, profile, input, and environment comparable. Define the relevant warm or cold cache condition and control output destinations; terminal rendering or a slow pipe can dominate computation.
+Measure release-profile builds repeatedly on comparable hardware with identical inputs, toolchain, and Cargo features. Report variance, profiler overhead, and material side effects. Distinguish p99 tail latency from throughput, allocation count, retained memory, startup time, binary size, and peak RSS. When clients wait for the final byte, measuring only until handler return misses body streaming cost.
 
-Choose evidence that separates plausible causes: CPU samples for computation, allocation profiles for churn, syscall or I/O evidence for repeated operations and waiting. Account for profiler overhead. Inspect complexity, repeated parsing, formatting, copies, and unnecessary initialization before changing low-level mechanics.
+Preserve all queue, cache, buffer, and background-task bounds, backpressure, and panic isolation. Inspect scans, allocations, and buffer drops under held locks. For a measured bottleneck, consult [hot-path idioms and their costs](references/hot-path-idioms.md). Keep the simpler correct form whenever measurements are inconclusive.
 
-When whole-command speed is the claim, compare repeated samples with an existing suitable tool such as hyperfine. Use a microbenchmark for a specific operation, with realistic inputs and observable results; it cannot establish whole-command improvement. Select the comparison and sample plan before measuring, and retain variance rather than rerunning until a favorable sample appears.
-
-Treat LTO, codegen units, optimization level, allocator changes, SIMD, and PGO as measured alternatives. Smaller code and maximum optimization settings do not guarantee faster execution. Preserve the target CPU baseline; native CPU tuning is unsuitable for a generally distributed binary unless that compatibility limit is deliberate.
-
-For an audit without runtime evidence, report code-supported properties separately from bottleneck hypotheses and propose discriminating observations without editing. For benchmarking, report the comparison without requiring a code change. For an authorized optimization, verify output, errors, ordering, and resource bounds alongside speed; report before-and-after evidence and its limits. If evidence is unavailable or inconclusive, state that and prefer the simpler correct implementation rather than inventing a speedup or adding a new profiling platform.
+When profiling stripped release binaries, build a comparable optimized profile with debug symbols (`strip = "none"` or line tables) for stack attribution. Weigh allocator, LTO, `codegen-units`, and panic-strategy changes against compile time, binary size, and startup latency. Label static audits as hypotheses, and state the regression threshold that would revert the change.

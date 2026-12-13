@@ -1,16 +1,19 @@
 ---
 name: rust-dependencies
-description: "Resolution. Use before adding or upgrading a crate or feature, changing toolchain or edition, or writing a non-domain parser, encoder, wrapper, or coordination helper instead of a library."
+description: >-
+  Choose or upgrade Rust crates, Cargo.toml and Cargo.lock, features, MSRV, edition, and vendor
+  forks: std/existing-crate checks, minimal features, coupled families, and supply-chain verification.
+license: MIT OR Apache-2.0
 ---
 
 # Rust Dependencies
 
-**Resolution.** Weigh the behavior and maintenance `targetwarden` would own against a crate's compatibility, operating, compile-time, and supply-chain costs, preferring `std` or an already-resolved dependency over adding new crates when a boundary is simple.
+Check `std`, `Cargo.toml`, and resolved dependencies in `Cargo.lock` before adding or replacing a crate or writing a non-domain helper. Identify what is actually missing from the pinned version with its current features; enabling one feature on an existing consumer crate often closes the gap. Prefer a maintained crate for non-trivial generic mechanics while keeping domain policy local.
 
-**Library versus custom code.** Check `std` (e.g., `std::fs::File::try_lock()` stabilized in Rust `1.89`), the [library guide](../../../docs/library-guide.md), and the approved `Cargo.toml` blueprint in the [specification](../../../specs/targetwarden/README.md) (`clap`, `clap_complete`, `serde`, `serde_json`, `toml`, `thiserror`, `walkdir`, `tempfile`, `memchr`, `compact_str`, `smallvec`, `rustix`, `signal-hook`, `assert_cmd`) first. Delegate generic mechanics (`statvfs`, fd-anchored `openat`/`unlinkat`/`Dir`, `poll`, `kill_process_group`, self-pipe signal wakeups) to `rustix` and `signal-hook` while keeping domain policy local. Choose small custom code only for narrow fixed formats (e.g., `CACHEDIR.TAG`, NUL `lsof`/`mount` parsing, ~20-line RFC3339 UTC formatting) or explicit `unsafe_code = "forbid"` constraints, pinning edge cases with unit tests.
+Declare shared crate versions once in `[workspace.dependencies]` with `default-features = false` where supported, and enable only needed features per consumer crate. Update coupled families together (`aws-*`, `opentelemetry*` + `tracing-opentelemetry*`, `prost` + `tonic`, `ra_ap_*` + `rowan`, `serde` + `serde_json`). For any fork in `vendor/`, maintain `PATCHES.md` recording the upstream commit, reviewed upstream version, reason, patch scope, and removal condition.
 
-**Proportional evaluation.** Match evaluation depth to the decision: record behavior, toolchain (`rust-version = "1.98.1"`), license (`deny.toml` allows `MIT`, `Apache-2.0`, `Unicode-3.0` only), `unsafe_code = "forbid"` compatibility, and feature minimization concisely in the PR/specification when adding or upgrading any crate. Explicitly reject `tokio`, `rusqlite`, `nix`, direct `libc`, `fs4`/`fs2`, `libproc`/`bindgen`, and `toml_edit` unless the specification is revised.
+Prefer standard-library facilities over redundant crates within your crate's MSRV (`std::sync::OnceLock` / `LazyLock` on Rust 1.70 / 1.80 instead of `once_cell` / `lazy_static`; `core::fmt::from_fn` on Rust 1.93+; `std::mem::DropGuard` on Rust 1.100+ instead of `scopeguard`). Keep code generators or heavyweight maintainer tooling in their own manifest or `xtask` package so they never leak into production runtime dependency trees.
 
-**Manifest and lockfile.** Declare dependencies in `Cargo.toml` with minimal features (`default-features = false` where supported), update `Cargo.lock` deliberately through Cargo, inspect and include its diff, and run validation with `--locked` (`make verify` and `cargo deny check` where installed).
+When moving the Rust toolchain, `rust-version` (MSRV), or `edition`, align `rust-toolchain.toml`, `Cargo.toml`, CI workflows, and container build definitions in one reviewed change, verifying behavior beyond Cargo metadata. Review advisories, license compatibility, transitive bloat, build scripts, and proc-macros in proportion to trust impact.
 
-**Toolchain and scope.** Move `rust-toolchain.toml`, `Cargo.toml` (`edition`/`rust-version`), `clippy.toml` (`msrv`), and docs together in one reviewed change, verifying actual compilation and runtime behavior against the pinned toolchain rather than relying on metadata alone.
+Update `Cargo.lock` deliberately through Cargo, inspect its diff, and verify with `--locked`, `cargo clippy`, `cargo test`, `cargo deny check`, and unused-dependency checks (`cargo-shear` / `cargo-udeps`) where configured; mark unexecuted CI checks `pending CI`.
