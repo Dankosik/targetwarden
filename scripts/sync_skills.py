@@ -45,7 +45,7 @@ def source_files(source, revision, retained_license=None):
     licensed = set()
     for record in records:
         metadata, path = record.split("\t", 1)
-        match = re.fullmatch(r"skills/([a-z0-9-]+)/(SKILL\.md|LICENSE)", path)
+        match = re.fullmatch(r"skills/([a-z0-9-]+)/(SKILL\.md|references/[a-z0-9-]+\.md|LICENSE)", path)
         if not match:
             raise ValueError("unexpected source skill file: " + path)
         if metadata.split()[0] not in {"100644", "100755"}:
@@ -62,7 +62,7 @@ def source_files(source, revision, retained_license=None):
                 raise ValueError("source skill notice differs from retained LICENSE: " + path)
             licensed.add(name)
             continue
-        if not data.startswith(("---\nname: " + name + "\n").encode()):
+        if filename == "SKILL.md" and not data.startswith(("---\nname: " + name + "\n").encode()):
             raise ValueError("unexpected skill structure: " + path)
         files[".agents/" + path] = data
     if not files:
@@ -87,7 +87,7 @@ def sync(root, source, revision, apply=False):
     if current_paths != set(manifest["files"]):
         raise ValueError("local skill inventory has changed; preserve and reconcile those edits first")
     for relative, digest in manifest["files"].items():
-        if not re.fullmatch(r"\.agents/skills/[a-z0-9-]+/SKILL\.md", relative):
+        if not re.fullmatch(r"\.agents/skills/[a-z0-9-]+/(SKILL\.md|references/[a-z0-9-]+\.md)", relative):
             raise ValueError("unsafe local skill path")
         path = safe_path(root, relative)
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
@@ -131,10 +131,12 @@ def sync(root, source, revision, apply=False):
             if backups[relative] is not None or path.exists():
                 update_file(path, backups[relative])
         raise
+    skills_root = root / ".agents/skills"
     for relative in removed:
         parent = (root / relative).parent
-        if not any(parent.iterdir()):
+        while parent != skills_root and parent.exists() and not any(parent.iterdir()):
             parent.rmdir()
+            parent = parent.parent
     print("Pinned skills updated. Review the diff and run make template-check; add Rust checks when code or build inputs change.")
     return 0
 

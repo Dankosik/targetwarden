@@ -1,16 +1,21 @@
 ---
 name: rust-security
-description: "Attacker paths. Use when untrusted paths, symlinks, mount points, subprocess outputs, terminal escaping, privilege checks, or resource amplification affect safety."
+description: >-
+  Rust security boundaries: fail-closed access control, JWT profile separation (RFC 8725),
+  SSRF-safe outbound HTTP, path/subprocess containment, bounded decompression, and redaction.
+license: MIT OR Apache-2.0
 ---
 
 # Rust Security
 
-**Attacker paths.** Trace untrusted filesystem entries, Git metadata, and process outputs across every boundary to their enforcement point and observable effect, naming the protected invariant (e.g., never deleting source code, tracked Git files, symlink targets, cross-volume files, or non-Cargo data), the blast radius on bypass, and the negative test that proves fail-closed enforcement.
+Trace who can obtain data or trigger an action across every trust boundary, including retries and failures. Missing, ambiguous, expired, or unparseable credentials, tenant scope, paths, or required configuration fail closed. Express eligibility with one exhaustive positive allowlist rather than a drifting denylist, and check authorization on the concrete object and action on every request.
 
-**Trust owners.** Extend the established fail-closed owners in `src/discover.rs`, `src/safety.rs`, `src/execute.rs`, `src/platform.rs`, and `src/error.rs` for root refusal (`uid == 0`), `CACHEDIR.TAG` / `HeuristicNoTag` top-level whitelisting, symlink/mount refusal, Git tracked-file checks, `O_NOFOLLOW` + `st_dev` fd-anchored deletion, and control-character escaping in `error::diagnostic()`.
+**Identity.** Bind each JWT class (user session, service-to-service, webhook, OIDC) to its own verification profile pinning allowed algorithms (never `none` or symmetric/asymmetric confusion), `typ`, `iss`, `aud`, clock skew, and JWKS freshness (RFC 8725 §§3.8–3.12). Never call `jsonwebtoken::dangerous::insecure_decode*` or bypass TLS certificate verification (`rustls::*::dangerous`) on trust paths. Prove with a negative test that a valid token from one profile fails another.
 
-**Trust boundaries and fail-closed checks.** Validate paths (`lossless` `Path`/`OsStr`, `follow_links(false)`), `/sbin/mount` records, `git ls-files` outputs, and `/usr/sbin/lsof -n -P -F0pcftn` NUL records at their owning boundary before trusting them downstream. Fail closed whenever `lsof`, `/sbin/mount`, `git` inside a Git repo, `statvfs`, or `File::try_lock()` produces missing, truncated, or ambiguous evidence—never treat probe failure as "safe to delete."
+**Addresses and egress (SSRF).** Separate fixed trusted upstream clients from dynamic/user-supplied URL clients by type. Reject embedded userinfo, whitespace, control characters, fragments, and URLs that `cannot_be_a_base()`. After canonicalization (accounting for trailing dots on hostnames), allow only explicitly permitted schemes and addresses. Resolve DNS explicitly, validate every resolved IP — applying IPv4 policy to IPv4-mapped IPv6 (`::ffff:`) and rejecting deprecated IPv4-compatible, loopback, private, link-local, metadata, CGNAT, and translated ranges — connect directly to the validated IP, and re-validate every redirect hop.
 
-**Diagnostic safety and redaction.** Escape ANSI escapes and ASCII control bytes in untrusted paths or error messages via `error::diagnostic()` before printing to `stderr`, never leak arbitrary unrelated command arguments (`lsof` reads paths/FD types without `ps args`), and keep `--format json` free of raw control sequences.
+**Filesystem and subprocesses.** When handling untrusted workspaces, archives, or user paths, canonicalize symlinks and verify containment inside the intended root before writing or extracting (rejecting `..`, absolute paths, symlinks/hardlinks, and device nodes). Invoke subprocesses via argument vectors (`Command::new` + `.arg`), never shell strings, keeping caller-controlled values out of option positions (`--`).
 
-**Resource amplification and proof.** Enforce explicit bounds on traversal depth (`max_depth`), visited entries (`max_entries`), walk duration (`15 s`), `.rustc_info.json` / `fingerprint/*.json` file sizes, subprocess stdout caps (`16 MiB` + `10 s` timeout + `killpg` cleanup), and `actions.jsonl` rotation (`2 MiB`), verifying negative bounds with concrete tests rather than relying on happy-path assertions.
+**Failure, amplification, and redaction.** Bound input bytes, nesting depth, decompressed size (never `zstd::decode_all`, `zstd::bulk::decompress`, `tar::Archive::unpack`, or `lz4_flex::block::decompress_size_prepended`; prefer `flate2::read::MultiGzDecoder`), worker count, and post-cancel work before spending resources. Never `#[derive(Debug)]` on types holding secrets or PII. Inspect the entire error chain to logs, responses, and panic hooks: a safe outer message can still leak untrusted input via a parser's `Display` or `Error::source()`.
+
+Back every trust boundary with a negative test, verify non-zero executed test counts explicitly, run `cargo test --doc` for `compile_fail` boundaries, and remember that lint bans alone do not prove data safety.

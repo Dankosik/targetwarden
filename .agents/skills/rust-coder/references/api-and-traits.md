@@ -1,68 +1,97 @@
-# Trait bounds, sealing, and static assertions
+# Names and type contracts
 
-Use this reference when generic type definitions over-constrain callers, when deciding whether to seal a trait, or when pinning `Send`/layout/lifetime contracts at compile time.
+Make the cost, direction and effect of a call apparent. Use `as_` for a cheap borrow, `to_` for conversion and `into_` for consumption. Drop obvious `get_` and repeated type names. Keep distinctions between siblings. Express timing, failure caching and effects in code and tests. Apply [Comment hygiene](responsibility.md#comment-hygiene).
 
-## Bounds on `impl`, not on `struct`
+## Which work does the caller pay for?
 
-Weak — forces `Ord` on construction, storage, and every unrelated method:
-
-```rust
-struct BoundedCache<K: Ord, V> {
-    entries: Vec<(K, V)>,
-}
-```
-
-Strong — keeps the type unconstrained and bounds only operations that require `Ord` (use `derive-where` when derived traits add unneeded bounds on type parameters):
+Here rejection allocates and `reached` consumes a signal.
 
 ```rust
-struct BoundedCache<K, V> {
-    entries: Vec<(K, V)>,
-}
+use std::str::FromStr;
 
-impl<K, V> BoundedCache<K, V> {
-    const fn new() -> Self {
-        Self { entries: Vec::new() }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TenantId(String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InvalidTenantId;
+
+impl TenantId {
+    #[must_use]
+    fn get_value(&self) -> &str {
+        &self.0
     }
 }
 
-impl<K: Ord, V> BoundedCache<K, V> {
-    fn sort_keys(&mut self) {
-        self.entries.sort_by(|left, right| left.0.cmp(&right.0));
+impl FromStr for TenantId {
+    type Err = InvalidTenantId;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        let owned = raw.to_owned();
+        if owned.is_empty() || !owned.bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err(InvalidTenantId);
+        }
+        Ok(Self(owned))
+    }
+}
+
+struct OneShotGate {
+    armed: bool,
+}
+
+impl OneShotGate {
+    fn reached(&mut self) -> bool {
+        std::mem::replace(&mut self.armed, false)
     }
 }
 ```
 
-**When to bound the type:** put a bound on a `struct` only when the definition itself requires an associated type (such as `T: Iterator` storing `T::Item`) or a drop invariant requires it.
-
-## Sealed traits, `const` assertions, and Edition 2024 `use<..>`
-
-Seal a trait only to protect a closed protocol invariant (for example transaction isolation modes). Prefer `std::borrow::Borrow<T>`, `AsRef<T>`, or an inherent method whenever standard conversion semantics suffice. Pin critical `Send`/`Sync` and size guarantees with `const` assertions, and use Edition 2024 `use<..>` precise capturing when an `impl Iterator` return does not borrow a second parameter:
+Validate the borrowed input first. The names now show which call takes something away.
 
 ```rust
-mod sealed {
-    pub trait Sealed {}
+use std::str::FromStr;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TenantId(String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InvalidTenantId;
+
+impl TenantId {
+    #[must_use]
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-pub trait TxMode: sealed::Sealed {
-    const READ_ONLY: bool;
+impl FromStr for TenantId {
+    type Err = InvalidTenantId;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err(InvalidTenantId);
+        }
+        Ok(Self(raw.to_owned()))
+    }
 }
 
-pub struct ReadOnly;
-impl sealed::Sealed for ReadOnly {}
-impl TxMode for ReadOnly {
-    const READ_ONLY: bool = true;
+struct OneShotGate {
+    armed: bool,
 }
 
-struct ClientHandle {
-    endpoint: String,
+impl OneShotGate {
+    fn take_signal(&mut self) -> bool {
+        std::mem::replace(&mut self.armed, false)
+    }
 }
+```
 
-const _: () = {
-    const fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<ClientHandle>();
-    assert!(size_of::<ClientHandle>() <= 64);
-};
+## What the type requires
 
+Put bounds on operations unless the type itself needs them for an associated type, `Drop` or a closed domain. Borrow optional results through `Option<&T>` or `Result<Option<&T>, E>`. Provide safe `Debug`. Mark evolving public errors and commands `#[non_exhaustive]` and keep closed outcomes exhaustive. Seal only a closed protocol. Prefer a private enum inside the crate. Pin critical thread-safety and ABI guarantees with const assertions. For repeated identifier types a small macro can take a named predicate.
+
+Here the iterator owns its prefix. Edition 2024 `use<…>` lets the caller release the borrowed query.
+
+```rust
 fn matching_lines<'a>(
     lines: &'a [&'a str],
     prefix: &str,
@@ -75,6 +104,4 @@ fn matching_lines<'a>(
 }
 ```
 
-**When to stay plain:** omit sealed traits for internal-only modules where a `pub(crate)` enum already closes the set of variants, and omit `const` size assertions on types whose layout is not performance- or ABI-sensitive.
-
-Sources: [Rust API Guidelines (`C-STRUCT-BOUNDS`, `C-SEALED`)](https://rust-lang.github.io/api-guidelines/), [Jon Gjengset, *Rust for Rustaceans* (Ch. 2–3)](https://nostarch.com/rust-rustaceans), and [Rust Edition 2024 Precise Capturing](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html).
+Sources: [Rust API Guidelines (`C-CONV`, `C-GETTER`, `C-STRUCT-BOUNDS`, `C-SEALED`, `C-DEBUG`)](https://rust-lang.github.io/api-guidelines/), [Rust Edition 2024 Precise Capturing](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html).

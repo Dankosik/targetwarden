@@ -1,99 +1,121 @@
-# Represent the relationship
+# Types at the boundary
 
-Use this reference when a struct accumulates `Option`/`bool` fields, repeated `is_valid_*` checks, raw integers with distinct meanings, or derived caches. **Contracts** asks which combinations callers may construct and whether an invariant is proven once or re-checked on every call.
+Parse untrusted data into values the rest of the module can rely on. Validate before copying, bind limits to the state they govern and use the exact checked result for changes to ledgers, quotas, capacities and deadlines. Keep maintenance such as eviction invisible to callers.
 
-## Mode-coupled fields and positive bounds
+## What can a caller get wrong?
 
-Weak — allows plaintext with a CA path, unauthenticated with a password, and zero limits:
-
-```rust
-use std::path::PathBuf;
-
-struct RawOptions {
-    password: Option<String>,
-    allow_unauthenticated: bool,
-    root_ca_path: Option<PathBuf>,
-    allow_plaintext: bool,
-    max_rows: u64,
-}
-```
-
-Strong — illegal combinations and zero bounds cannot be constructed, and `Auth` redacts credentials in `Debug`:
+A mutable config can change after validation. The tuple key, change pair and boolean call also require remembering argument order.
 
 ```rust
-use std::fmt;
-use std::num::NonZeroU64;
-use std::path::PathBuf;
+use std::time::Duration;
 
-#[derive(PartialEq, Eq)]
-enum Auth {
-    Unauthenticated,
-    Password(String),
+type AccountKey = (String, String);
+
+#[derive(Clone, Copy, Debug)]
+struct RetryConfig {
+    pub max_attempts: usize,
+    pub base_delay: Duration,
+    pub max_delay: Duration,
 }
 
-impl fmt::Debug for Auth {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unauthenticated => f.write_str("Unauthenticated"),
-            Self::Password(_) => f.write_str("Password(<redacted>)"),
+impl RetryConfig {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.max_attempts == 0 || self.base_delay.is_zero() || self.max_delay < self.base_delay {
+            return Err("invalid retry config");
         }
+        Ok(())
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Transport {
-    Plaintext,
-    Tls { root_ca_path: Option<PathBuf> },
+struct PriceDiff {
+    changed: Vec<(AccountKey, (u64, u64))>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Options {
-    auth: Auth,
-    transport: Transport,
-    max_rows: NonZeroU64,
+fn check_code(raw: &str, allow_dot: bool) -> bool {
+    !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_lowercase() || (allow_dot && b == b'.'))
 }
 ```
 
-The strong form removes cross-field rejection branches downstream and proves `max_rows >= 1` at construction. External facts—file readability, lock contention, or process liveness—still belong to the I/O or validation boundary.
-
-**When to stay plain:** keep fields direct on passive wire/DTO records, raw deserialization inputs before admission, or when every field combination is genuinely independent (for example optional metadata `version` and `commit`). Distinguish absent from empty only when callers do.
-
-## Parse once instead of re-validating
-
-Weak — accepts an out-of-range wire scale, forcing recursive validation on every call:
+A constructor establishes the relationship between the fields. Names preserve the roles at the call site.
 
 ```rust
-struct UncheckedWireScale {
-    unscaled: i128,
-    scale: u8,
-}
-```
-
-Strong — private fields and a fallible `const` constructor establish the wire bound once (use `rust_decimal` from `workspace-crates.md` for general arithmetic):
-
-```rust
-const MAX_WIRE_SCALE: u8 = 38;
+use std::num::NonZeroUsize;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WireDecimal {
-    unscaled: i128,
-    scale: u8,
+enum RetryConfigError {
+    ZeroBaseDelay,
+    MaxDelayBelowBase,
 }
 
-impl WireDecimal {
-    #[must_use]
-    const fn try_new(unscaled: i128, scale: u8) -> Option<Self> {
-        if scale <= MAX_WIRE_SCALE {
-            Some(Self { unscaled, scale })
-        } else {
-            None
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RetryConfig {
+    max_attempts: NonZeroUsize,
+    base_delay: Duration,
+    max_delay: Duration,
+}
+
+impl RetryConfig {
+    const fn try_new(
+        max_attempts: NonZeroUsize,
+        base_delay: Duration,
+        max_delay: Duration,
+    ) -> Result<Self, RetryConfigError> {
+        if base_delay.is_zero() {
+            return Err(RetryConfigError::ZeroBaseDelay);
         }
+        if max_delay.as_nanos() < base_delay.as_nanos() {
+            return Err(RetryConfigError::MaxDelayBelowBase);
+        }
+        Ok(Self {
+            max_attempts,
+            base_delay,
+            max_delay,
+        })
+    }
+
+    const fn max_attempts(&self) -> NonZeroUsize {
+        self.max_attempts
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct AccountKey {
+    tenant: String,
+    code: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Change<T> {
+    before: T,
+    after: T,
+}
+
+struct PriceDiff {
+    changed: Vec<(AccountKey, Change<u64>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeGrammar {
+    Plain,
+    Dotted,
+}
+
+fn is_valid_code(raw: &str, grammar: CodeGrammar) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    match grammar {
+        CodeGrammar::Plain => raw.bytes().all(|b| b.is_ascii_lowercase()),
+        CodeGrammar::Dotted => raw.bytes().all(|b| b.is_ascii_lowercase() || b == b'.'),
     }
 }
 ```
 
-Wrap distinct counters or identifiers sharing a primitive (such as `SchemaGen(u64)` and `LeaderId(u64)`) in single-field newtypes whenever swapping arguments would compile silently. Bind a justified live projection or cache to its source owner by handle or borrow so callers cannot pass mismatched pairs; derive the value directly when no cost, retention, or snapshot need exists.
+## Where validation belongs
 
-**When to stay plain:** skip newtypes for local loop indices or single-helper values, and omit `Default` when no neutral value exists.
+Apply the same construction rules to wire input and database reads. Bound collections incrementally during decoding, rejecting the first excess element. Use derived element decoders where possible. Reject unknown fields and non-object inputs where required. Preserve the difference between omission and explicit null. Keep sensitive data out of `Debug`.
 
-Sources: [Alexis King, *Parse, Don't Validate*](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/), [Effective Rust, Item 1](https://www.lurklurk.org/effective-rust/use-types.html), and [matklad, *Push Ifs Up and Fors Down*](https://matklad.github.io/2023/11/15/push-ifs-up-and-fors-down.html).
+Keep invariant-bearing values private with getters. Passive input records may expose fields until conversion. Name tuple keys, swappable pairs, mode arguments and ambiguous absence. Prefer distinct operations for fixed modes. Keep simple options, immediate destructuring and stored booleans plain. Use positive exhaustive allowlists and store state-specific fields in their variants. Give deterministic results with `BTreeMap` or sorted vectors, never `IndexMap`. Only offer `Default` for a neutral state.
+
+Sources: [Alexis King, *Parse, Don't Validate*](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/), [Rust API Guidelines (`C-CUSTOM-TYPE`)](https://rust-lang.github.io/api-guidelines/type-safety.html#arguments-convey-meaning-through-types-not-bool-or-option-c-custom-type), [Serde `#[serde(try_from)]`](https://serde.rs/container-attrs.html#serdetry_from--fromtype).

@@ -1,20 +1,18 @@
 ---
 name: rust-debugging
-description: "Causality. Use for an uncertain Rust CLI defect, panic, hang, incorrect output, resource leak, or platform-dependent failure."
+description: >-
+  Causal Rust diagnostics: failing or flaky tests, async hangs and deadlocks, wrong responses,
+  mutation-test timeouts, borrow/lifetime traces, startup rejections, and teardown overruns.
+license: MIT OR Apache-2.0
 ---
 
 # Rust Debugging
 
-**Causality.** Find the first observable divergence between the intended command and the real execution path. Honor supplied requirements and preserve settled choices outside the requested change; resolve only what the task leaves open.
+Locate the earliest observable divergence between intended and actual behavior. Which single observation separates the competing explanations? Reproduce the failure at the narrowest layer that preserves its cause, changing one condition at a time.
 
-Choose the smallest useful signal for the reported symptom. Inspect actual arguments, bytes, environment, target, features, or profile when they distinguish plausible causes; compiler-only failures need no process reproduction. Separate compiler diagnostics, process startup failures, domain errors, and crashes. Preserve raw stdout, stderr, and status when their differences explain the symptom.
+- On mutation-test timeouts, verify whether the test even started — CPU oversubscription (`-j`) or build-scheduler queuing also consumes timeout budget. Reproduce at the same scope under adequate resources before classifying a hang.
+- If work started, find the last completed event. Who holds the slot or pool connection, can the runtime poll the timer, who wakes waiters after leader cancellation or panic? Separate virtual Tokio `pause()` time from real blocking I/O. After a lost response or dropped commit, determine the actual operation outcome before retrying.
+- On startup or request failures, trace the full `Error::source()` chain and where the panic hook is installed. Preserve secret/PII redaction in every diagnostic probe. If `[profile.dev]` uses `debug = "line-tables-only"`, build into a separate target directory with full debuginfo only when stepping through locals in `lldb`/`gdb`.
+- On borrow or lifetime errors, trace the last use of each value by every owner before adding `.clone()`, `Arc`, or shared locks.
 
-Read the available error chain or backtrace and trace relevant callers. For ownership errors, identify the actual owner and required lifetime before adding clone, Arc, or unsafe. For optimized-only failures, compare cfg, assertions, overflow behavior, and timing rather than assuming an optimizer bug.
-
-Choose the next observation to distinguish plausible causes. Follow file identity, buffer contents, short I/O operations, child streams, locks, and task completion across their real boundaries. A retry, panic catch, or discarded error can hide the mechanism without repairing it.
-
-Use the appropriate debugger, profile, or syscall trace when runtime evidence is needed. Miri can detect some undefined behavior in supported executions, but it does not certify arbitrary OS interaction or prove overall soundness. Keep sensitive input and credentials out of diagnostic captures.
-
-Control scheduling, fixtures, and dependencies enough to expose intermittent behavior; change one causal variable at a time.
-
-For diagnosis, finish with the supported explanation or next discriminating observation; do not edit unless fixing is requested. For a fix, change the causal owner, replay the original failure, and check relevant neighboring paths. Retain a regression check, remove temporary instrumentation, and report actual verification and remaining uncertainty without expanding to unrelated diagnostics.
+Separate pre-existing baseline failures from regressions of the current change. When a hypothesis is falsified, replace it rather than stacking retries or longer sleeps. State clearly what is proven and what remains unknown. When fixing, repair the causal owner where the wrong decision is made, replay the original reproducer, keep focused product regression coverage, and remove all temporary probes.
