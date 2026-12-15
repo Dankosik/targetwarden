@@ -11,20 +11,20 @@ license: MIT OR Apache-2.0
 
 Write Edition 2024 Rust that a maintainer can read forward. After a call they should know what changed, what they still own and what a failure leaves behind. Fail closed on invalid input and bound the work before refining the expression. Use the simplest form that makes those guarantees clear.
 
-The coordinator follows [pipeline.md](references/pipeline.md). Work only on your assigned phase. Keep later rubrics closed. Invoke [engineering-craft](../engineering-craft/SKILL.md) before designing a nontrivial mechanism or public boundary. Check `std`, `Cargo.toml` and [rust-dependencies](../rust-dependencies/SKILL.md) before building a utility.
+Only the coordinator reads [routing and completion](references/pipeline.md) and, when triggered, the [full workflow](references/implementation.md). Work only on your assigned phase. Invoke [engineering-craft](../engineering-craft/SKILL.md) before designing a nontrivial mechanism or public boundary. Check `std`, `Cargo.toml` and [rust-dependencies](../rust-dependencies/SKILL.md) before building a utility.
 
 ## Before editing
 
-Use the project's `AGENTS.md` (or matching `rust-*` skills) to find the profiles relevant to the decision at hand. A path match alone doesn't mean the contract is changing. Keep sound code when a different form has no concrete benefit. Open the references that match your change.
+Use project instructions and matching `rust-*` skills. Read the rules for decisions you face. Open examples only for the specific cases in the last column. A path match alone doesn't mean the contract is changing. Keep sound code.
 
-| Decision | Reference |
-| --- | --- |
-| Module boundaries, crate root, wrappers, traits | [Responsibility](references/responsibility.md) |
-| Constructors, limits, decoding, modes and states | [Representation](references/representation.md) |
-| Coordination, locking, effects and branching | [Control flow](references/deep-seams.md) |
-| Borrows, copying, task and resource lifetimes | [Ownership](references/ownership.md) |
-| Names, conversions, bounds and captures | [API and traits](references/api-and-traits.md) |
-| Errors, context, redaction and rejected values | [Errors](references/error-chains.md) |
+| Decision | Rules | Examples |
+| --- | --- | --- |
+| Modules, wrappers, traits | [Responsibility](references/responsibility.md) | [Split borrows, crate exports](references/responsibility-examples.md) |
+| Constructors, limits, decoding, states | [Representation](references/representation.md) | [Coupled limits, swappable inputs](references/representation-examples.md) |
+| Coordination, locking, branching | [Control flow](references/deep-seams.md) | [Repeated writes and hidden effects](references/deep-seams-examples.md) |
+| Borrows, copies, task and resource lifetimes | [Ownership](references/ownership.md) | [Permit release before first poll](references/ownership-examples.md) |
+| Names, conversions, bounds and captures | [API and traits](references/api-and-traits.md) | [Consuming calls, precise captures](references/api-and-traits-examples.md) |
+| Errors, redaction, rejected values | [Errors](references/error-chains.md) | [Broken relations and duplicate causes](references/error-chains-examples.md) |
 
 ## What should be visible in the code?
 
