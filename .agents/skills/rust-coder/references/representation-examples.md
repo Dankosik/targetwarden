@@ -1,6 +1,6 @@
 # What can a caller get wrong?
 
-A mutable config can change after validation. The tuple key, change pair and boolean call also require remembering argument order.
+**Counterexample.** After validation a caller can still set the delay to zero. A tuple key, a change pair and a mode flag leave roles implicit.
 
 ```rust
 use std::time::Duration;
@@ -32,63 +32,64 @@ fn check_code(raw: &str, allow_dot: bool) -> bool {
 }
 ```
 
-A constructor establishes the relationship between the fields. Names preserve the roles at the call site.
+Only the retry module and its descendants can build the checked value directly. Route decoders through the same constructor. Here static configurations need a `const fn`, so compare exact nanoseconds. At runtime prefer `max_delay < base_delay`.
+
+The price list records events in order, including repeated keys. Dotted mode allows a dot anywhere, even by itself.
 
 ```rust
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RetryConfigError {
-    ZeroBaseDelay,
-    MaxDelayBelowBase,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RetryConfig {
+#[derive(Clone, Copy, Debug)]
+struct RetrySettings {
     max_attempts: NonZeroUsize,
     base_delay: Duration,
     max_delay: Duration,
 }
 
-impl RetryConfig {
-    const fn try_new(
-        max_attempts: NonZeroUsize,
-        base_delay: Duration,
-        max_delay: Duration,
-    ) -> Result<Self, RetryConfigError> {
-        if base_delay.is_zero() {
-            return Err(RetryConfigError::ZeroBaseDelay);
-        }
-        if max_delay.as_nanos() < base_delay.as_nanos() {
-            return Err(RetryConfigError::MaxDelayBelowBase);
-        }
-        Ok(Self {
-            max_attempts,
-            base_delay,
-            max_delay,
-        })
+mod retry {
+    use super::RetrySettings;
+
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct RetryConfig(RetrySettings);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum RetryConfigError {
+        ZeroBaseDelay,
+        MaxDelayBelowBase,
     }
 
-    const fn max_attempts(&self) -> NonZeroUsize {
-        self.max_attempts
+    impl RetryConfig {
+        pub(super) const fn try_new(settings: RetrySettings) -> Result<Self, RetryConfigError> {
+            if settings.base_delay.is_zero() {
+                return Err(RetryConfigError::ZeroBaseDelay);
+            }
+            if settings.max_delay.as_nanos() < settings.base_delay.as_nanos() {
+                return Err(RetryConfigError::MaxDelayBelowBase);
+            }
+            Ok(Self(settings))
+        }
+
+        pub(super) const fn settings(&self) -> &RetrySettings {
+            &self.0
+        }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AccountKey {
     tenant: String,
     code: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Change<T> {
-    before: T,
-    after: T,
+struct PriceChange {
+    before: u64,
+    after: u64,
 }
 
 struct PriceDiff {
-    changed: Vec<(AccountKey, Change<u64>)>,
+    changed: Vec<(AccountKey, PriceChange)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

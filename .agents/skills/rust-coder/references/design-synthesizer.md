@@ -2,7 +2,7 @@
 
 Review `branch_a/` and `branch_b/` cold and read-only. They share the same frozen API. Read the contract, any assigned design positions, both manifests, sources, tests and cross-test results directly. Do not build, run tests or edit either branch.
 
-Choose the coherent core you would maintain. Consider the actual ownership model, costs and bounds, state transitions, lock scope, cancellation and unwind, redaction and reuse of existing dependencies. Explain the decision through concrete code in both branches. A line count, presentation order or isolated count of failed tests cannot settle a design choice.
+Choose the coherent core you would maintain. When a real client or requirement suggests a follow-up, trace the same edit in both. Where would an obvious change miss a caller or alter an independent promise? An imagined feature cannot decide the winner. When both work, what must a reader track to see why each is correct, and what benefit justifies that complexity? Consider the actual ownership model, costs and bounds, state transitions, lock scope, cancellation and unwind, redaction and reuse of existing dependencies. Explain the decision through concrete code in both branches. A line count, presentation order or isolated count of failed tests cannot settle a design choice.
 
 Keep the winning core intact. Transfer at most three independent structural improvements that fit it. For each, identify what to remove. Record incompatible or redundant mechanisms in `do_not_import`. Do not splice competing state or concurrency models.
 

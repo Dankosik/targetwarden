@@ -34,7 +34,7 @@ Do not hold a channel permit while awaiting upstream input if doing so starves p
 
 ## Timers and partial progress
 
-Compute a deadline once and clamp against overflow (`Instant::now() + limit.min(max)`). Pin the timer outside `loop { select! }` and reset it only on events that actually extend the window. For periodic ticks, use `tokio::time::interval` with an explicit `MissedTickBehavior`.
+Compute a deadline once. Use `Instant::now().checked_add(limit)` for untrusted durations and handle overflow according to the contract. Pin the timer outside `loop { select! }` and reset it only on events that actually extend the window. For periodic ticks, use a positive interval and choose `MissedTickBehavior` explicitly.
 
 When deadline expiration closes admission, put `&mut deadline` first under `biased;`. For a finite set after closing admission, drain already-ready completions even at zero remaining budget if the contract requires it. An unbounded stream of ready events can starve shutdown — verify priority under both `biased;` and `CancellationToken::run_until_cancelled`.
 
@@ -44,6 +44,6 @@ Never race unguarded partial-progress futures (`read_exact`, `write_all`, open S
 
 Arm claim cleanup at publication (before the first poll if spawned). Keep happy-path completion explicit; let abnormal exits retire only the claim this task still owns (checked by channel/token identity so an old owner can never evict a newer claim for the same key). Use plain `Drop` when every exit releases identically, and `std::mem::DropGuard` (Rust 1.100+, or a small local RAII guard on earlier MSRVs) when completion and abandonment differ.
 
-Under a short synchronous lock (`parking_lot::Mutex` or non-awaited `std::sync::Mutex`), publish coherent state and move retired buffers and wakeup channels out. Drop the guard before freeing collections or notifying waiters. Prefer `watch` when waiters need both latest state and notification; with `Notify`, prove no lost wakeup can occur (avoid `notify_waiters()` before a waiter enables `notified()`). Test leader abandonment before first poll, leader panic, and single follower departure.
+Under a short synchronous lock, publish coherent state and move retired buffers and wakeup channels out. Unlock before freeing collections or waking waiters. Prefer `watch` for latest state. With [`Notify`](https://docs.rs/tokio/latest/tokio/sync/struct.Notify.html#method.notified), create `notified()` before checking state for a broadcast (`notify_waiters()`). For competing consumers using `notify_one()`, enable the pinned waiter before checking the queue and renew it after each wake. Test abandonment before first poll, leader panic and follower departure.
 
 Sources: [Oxide RFD 400: Cancel Safety in Async Rust](https://rfd.shared.oxide.computer/rfd/400), [Alice Ryhl, *Actors with Tokio*](https://ryhl.io/blog/actors-with-tokio/), [Mara Bos, *Rust Atomics and Locks* (Ch. 1–4)](https://marabos.nl/atomics/).

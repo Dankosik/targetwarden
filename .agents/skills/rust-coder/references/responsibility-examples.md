@@ -1,6 +1,6 @@
 # Which data changes together?
 
-Borrow independent fields directly. Here `Item` and `Report::observe` belong to the surrounding module.
+Borrow independent fields directly. Each batch starts with a fresh report and is inspected once.
 
 ```rust
 struct Item;
@@ -31,14 +31,11 @@ impl Batch {
 
 ## What does the crate export?
 
-This example assumes the rounded amount fits. The public module and glob expose two paths.
+**Counterexample for a new crate with one intended import path.** Both versions store the supplied price in cents. A public module and a glob expose two paths and can leak future exports.
 
 ```rust
 pub mod tariff {
-    const fn round_up(cents: u64) -> u64 {
-        cents.div_ceil(100) * 100
-    }
-
+    #[derive(Debug)]
     pub struct Tariff {
         monthly_cents: u64,
     }
@@ -47,7 +44,7 @@ pub mod tariff {
         #[must_use]
         pub const fn new(cents: u64) -> Self {
             Self {
-                monthly_cents: round_up(cents),
+                monthly_cents: cents,
             }
         }
 
@@ -61,10 +58,11 @@ pub mod tariff {
 pub use tariff::*;
 ```
 
-Keep the public contract first and expose one named path.
+Export only `Tariff`. Preserve both paths if clients already use them.
 
 ```rust
 mod tariff {
+    #[derive(Debug)]
     pub struct Tariff {
         monthly_cents: u64,
     }
@@ -73,7 +71,7 @@ mod tariff {
         #[must_use]
         pub const fn new(cents: u64) -> Self {
             Self {
-                monthly_cents: round_up(cents),
+                monthly_cents: cents,
             }
         }
 
@@ -81,10 +79,6 @@ mod tariff {
         pub const fn monthly_cents(&self) -> u64 {
             self.monthly_cents
         }
-    }
-
-    const fn round_up(cents: u64) -> u64 {
-        cents.div_ceil(100) * 100
     }
 }
 

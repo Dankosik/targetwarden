@@ -1,6 +1,6 @@
 # Which work does the caller pay for?
 
-Here rejection allocates and `reached` consumes a signal.
+**Counterexample.** Parsing copies even an invalid nonempty ID. `get_value` hides the borrowed view and `reached` silently consumes the signal.
 
 ```rust
 use std::str::FromStr;
@@ -41,7 +41,7 @@ impl OneShotGate {
 }
 ```
 
-Validate the borrowed input first. The names now show which call takes something away.
+These internal IDs are nonempty lowercase ASCII, bounded upstream and safe to print. Validate before copying. Only the first call to `take_signal` on an armed gate returns true.
 
 ```rust
 use std::str::FromStr;
@@ -83,13 +83,13 @@ impl OneShotGate {
 
 ## Precise captures
 
-Here the iterator owns its prefix. Edition 2024 `use<…>` lets the caller release the borrowed query.
+The iterator borrows the list, but a saved hit only borrows the text and can outlive the list. Copy the prefix and exclude its borrow with `use<'rows, 'text>` to let the caller reuse the query buffer during iteration. Borrow the prefix if it stays available.
 
 ```rust
-fn matching_lines<'a>(
-    lines: &'a [&'a str],
+fn matching_lines<'rows, 'text>(
+    lines: &'rows [&'text str],
     prefix: &str,
-) -> impl Iterator<Item = &'a str> + use<'a> {
+) -> impl Iterator<Item = &'text str> + use<'rows, 'text> {
     let owned_prefix = prefix.to_owned();
     lines
         .iter()
