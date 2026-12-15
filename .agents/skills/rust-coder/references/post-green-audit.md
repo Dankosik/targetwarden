@@ -1,6 +1,6 @@
 # Audit after the first green checks
 
-Stay in the same session. Work from the crate root down through the touched production code. Leave unrelated code alone. Do only the assigned step.
+Stay in the same session. Continue from the verified snapshot with the contract, original and current code, callers, tests and raw check results available. Pass only new evidence or pointers. Skip repeated design guides unless a decision needs them. Recover any missing context before judging. Read from the crate root through the touched production code. Leave unrelated code alone. Do only the assigned step.
 
 ## Step 1 — Challenge the implementation
 
