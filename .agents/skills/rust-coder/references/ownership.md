@@ -12,6 +12,8 @@ Use `DropGuard` when completion and abandonment differ. Offer explicit async clo
 
 Borrow disjoint fields directly under `&mut self` or one coherent lock. On frequent hits try `get_mut` before copying a key. Expose read-only streams by reference. Prepare fallible work outside locks. Use `take` or `replace` only when the replacement stays valid on every exit. Drop retired buffers and wake waiters after unlocking.
 
+A temporary lock guard in an [`if let` condition](https://doc.rust-lang.org/edition-guide/rust-2024/temporary-if-let-scope.html) can span the whole successful branch. To unlock before `.await`, extract the owned item in a separate `let` statement. Releasing the lock on cancellation does not put the item back.
+
 Use `impl AsRef<Path>` at boundaries with multiple caller types and a concrete `&Path` inside.
 
 Sources: [Jon Gjengset, *Rust for Rustaceans* (Ch. 3)](https://nostarch.com/rust-rustaceans), [Mara Bos, *Rust Atomics and Locks* (Ch. 1)](https://marabos.nl/atomics/), [Oxide RFD 400](https://rfd.shared.oxide.computer/rfd/400).

@@ -4,32 +4,25 @@ Consult the section that matches a measured cost. Choose the simplest form that 
 
 ## Outlining generic entry points and zero-alloc lookups
 
-A concrete inner function may reduce code size when a large generic entry point is instantiated for many types. Check the binary before adding the seam. For frequent hits with borrowed keys, `get_mut` saves a key allocation. On a miss it adds a lookup. Compare `entry(key)` when keys are owned or misses dominate.
+Count a bounded batch of nonempty tags from zero. On a hit `get_mut` avoids making an owned key. A miss needs another search for insertion. Compare with `*counts.entry(tag.to_owned()).or_default() += 1;` at your hit rate. For an owned tag start with `entry(tag)`.
 
 ```rust
 use std::collections::BTreeMap;
-use std::path::Path;
 
-fn count_extension(counts: &mut BTreeMap<String, usize>, path: impl AsRef<Path>) {
-    count_extension_inner(counts, path.as_ref());
-}
-
-fn count_extension_inner(counts: &mut BTreeMap<String, usize>, path: &Path) {
-    let ext = path
-        .extension()
-        .and_then(|raw| raw.to_str())
-        .unwrap_or("");
-    if let Some(slot) = counts.get_mut(ext) {
+fn count_tag(counts: &mut BTreeMap<String, usize>, tag: &str) {
+    if let Some(slot) = counts.get_mut(tag) {
         *slot += 1;
         return;
     }
-    counts.insert(ext.to_owned(), 1);
+    counts.insert(tag.to_owned(), 1);
 }
 ```
 
+A large generic function used with many types may benefit from a concrete inner function. Compare binary size before keeping the split.
+
 ## Boxing cold variants, streaming formatters, and explicit flushes
 
-Boxing a rare large variant can reduce hot frame size at the cost of allocation and indirection. Check layout and frequency before changing representation. For output consumed once, `fmt::from_fn` can stream items without building a `Vec<String>`.
+Boxing a rare large variant can reduce hot frame size at the cost of allocation and indirection. Check layout and frequency before changing representation. For plain comma separation on Rust 1.93+, `fmt::from_fn` can write directly to an existing sink. Use `items.join(",")` when you need a `String`. Neither escapes CSV fields.
 
 ```rust
 use std::fmt;

@@ -1,6 +1,6 @@
 # What survives a failure?
 
-Here the missing relation disappears into a reason string. Printing the cause here also duplicates it when the boundary walks the chain.
+**Counterexample.** A reason string hides the missing relation. A reporter walking the chain prints the I/O cause twice.
 
 ```rust
 use std::error::Error;
@@ -31,7 +31,7 @@ impl Error for RoutingError {
 }
 ```
 
-Keep both ends of a broken relation and the relevant location. Assume identifiers and paths below are safe to display.
+Keep both IDs for a broken link, the repeat index for a duplicate and the path for a read failure. This internal reporter can safely render the IDs, paths and source chain.
 
 ```rust
 use std::error::Error;
@@ -39,7 +39,6 @@ use std::fmt;
 use std::path::PathBuf;
 
 #[derive(Debug)]
-#[non_exhaustive]
 enum RoutingError {
     DuplicateEntry {
         index: usize,

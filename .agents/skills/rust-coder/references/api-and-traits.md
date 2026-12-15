@@ -2,7 +2,7 @@
 
 Make the cost, direction and effect of a call apparent. Use `as_` for a cheap borrow, `to_` for conversion and `into_` for consumption. Drop obvious `get_` and repeated type names. Keep distinctions between siblings. Express timing, failure caching and effects in code and tests. Apply [Comment hygiene](responsibility.md#comment-hygiene).
 
-Validate borrowed input before allocating. Use precise captures when the caller must release a borrow while keeping the result.
+Validate borrowed input before allocating. Tie a returned reference to its source. Use precise captures when the caller needs to release an unrelated input while keeping an opaque result.
 
 ## What the type requires
 

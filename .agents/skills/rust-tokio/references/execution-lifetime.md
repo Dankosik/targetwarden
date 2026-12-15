@@ -4,7 +4,7 @@ What does the slot bound, and at what moment may the next unit of work start? Ke
 
 If you bound queued and running work, acquire `OwnedSemaphorePermit` **before** calling `spawn_blocking`. Once started, a blocking closure [keeps running](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html) even after `abort()`, whereas a caller waiting on it can cancel early.
 
-In the first example the slot bounds only execution. In the second it stays held until the caller decides whether to publish the result. The return type makes the contract visible: `Result<(OwnedSemaphorePermit, T), E>` passes the permit back only when there is a value to publish, whereas `(OwnedSemaphorePermit, Result<T, E>)` would keep the slot pinned on an unread error.
+Both jobs arrive with a permit, so queued time counts. In `compute` the slot covers the call to `build`. In `try_stage` a successful result keeps it through the publication decision. Returning `(OwnedSemaphorePermit, Result<T, E>)` would also hold it on an unread error.
 
 ```rust
 use tokio::sync::OwnedSemaphorePermit;
@@ -31,7 +31,7 @@ fn try_stage<T: Send + 'static, E: Send + 'static>(
 }
 ```
 
-- **Compute only:** bind a named variable (`let _capacity = permit;`, never `let _ = permit;`, which drops immediately) so the slot stays held until closure exit or unwind without delaying the next caller once compute finishes.
+- **Compute only:** `let _capacity = permit;` moves the permit into a local held through `build()`, including unwind. Never rely on [`let _ = permit;`](https://doc.rust-lang.org/reference/types/closure.html#wildcard-pattern-bindings) to hold the slot. If that's the only mention of `permit` in a `move` closure, the outer scope keeps it and can release it before the work starts. A temporary from `let _ = semaphore.try_acquire()?;` drops at the semicolon. Use `drop(permit)` for explicit release.
 - **Until publication decision:** return the permit alongside the staged value so the caller rechecks state and epoch, publishes or discards the result, and then drops the permit.
 - **Until two independent halves finish:** when two concurrent parts of one operation (such as replay and cancelled-load cleanup) can finish in either order, `Arc<OwnedSemaphorePermit>` holds one slot until the last owner drops.
 

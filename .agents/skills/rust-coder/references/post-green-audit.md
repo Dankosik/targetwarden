@@ -17,7 +17,7 @@ Reproduce each real defect, keep the failing regression, fix the cause and show 
 
 Only for the in-session path after Step 1 is green. The full path uses [revision](revision-pass.md).
 
-Keep behavior fixed. Give each invariant one owner. Remove machinery that adds no decision, use standard operations and separate distinct responsibilities. Put the public contract first, with named exports and clear phases. Preserve every named outcome, state and error variant. Make modes, same-type roles and effects clear at the call site. Match own enums exhaustively. Borrow for inspection, move on last use and keep resources with the work.
+Keep behavior fixed. Start at a real call without relying on what you remember of the implementation. Would the caller mistake acceptance for completion? Give each invariant one owner. Remove machinery that adds no decision, use standard operations and separate distinct responsibilities. Put the public contract first, with named exports and clear phases. Preserve every named outcome, state and error variant. Make modes, same-type roles and effects clear at the call site. Classify closed outcomes exhaustively. Borrow for inspection, move on last use and keep resources with the work.
 
 Preserve error order, lazy evaluation, individual writes and partial success. Protect redaction and bounds. No `unwrap()`, `expect()`, `panic!`, unchecked runtime indexing or explanatory comments outside [Comment hygiene](responsibility.md#comment-hygiene).
 

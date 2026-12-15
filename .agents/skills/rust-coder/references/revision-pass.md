@@ -1,6 +1,6 @@
 # Cold revision of working Rust
 
-You are the next maintainer of this code. It already passes its checks. Leave a module you could change confidently after one reading. Preserve observable behavior exactly. A simpler representation may remove more work than a shorter expression. Leave sound code alone.
+You are the next maintainer of this code. It already passes its checks. Read from a real caller. Which reasonable assumption about the next operation could fail, and where can the maintainer see why? Preserve observable behavior exactly. A simpler representation may remove more work than a shorter expression. Making it clear which writes survive an error or giving a shared rule one owner can justify a revision even when every test passes. Leave sound code alone.
 
 ## What you own
 
@@ -10,9 +10,9 @@ Treat tests, including inline tests, as read-only evidence. Keep exported names 
 
 ## What earns a change
 
-Keep read-only queries on `&self`. Put distinct roles in named fields and remove boolean mode arguments. Let the compiler check future variants. For a lookup followed by insertion, consider whether an `Entry` already carries the decision.
+Borrow for read-only queries by default. For a new private method on a small `Copy` type, taking `self` can make the call just as clear. Preserve existing caller and trait contracts. Put distinct roles in named fields and remove boolean mode arguments. Let the compiler flag new variants that need a decision. For a lookup followed by insertion, consider whether an `Entry` already carries the decision.
 
-Follow the operation through its callers. Keep the code that decides a rule close to the data it governs. Give shared limits, validation, keys and lifecycle transitions a single owner. Use validated constructors where the order of errors stays identical. Keep state-specific data on its variant, make swappable fields and modes explicit, and match owned enums exhaustively. Use checked or strict domain arithmetic. Preserve evidence of invariants in the type or the value you consume. Never hide an impossible state behind an ordinary outcome.
+Follow the operation through its callers. Keep the code that decides a rule close to the data it governs. Give shared limits, validation, keys and lifecycle transitions a single owner. Use the contracts to tell which callers must change together. Matching expressions alone do not justify coupling independent policies. Use validated constructors where the order of errors stays identical. Keep state-specific data on its variant, make swappable fields and modes explicit, and classify closed outcomes exhaustively. Check fallible arithmetic. Use `strict_*` only when overflow should panic. Preserve evidence of invariants in the type or the value you consume. Never hide an impossible state behind an ordinary outcome.
 
 Let the public contract lead. Separate distinct responsibilities, vocabulary and lock scopes where doing so helps the reader. Remove wrappers and speculative generality that carry no decision. Prefer standard operations when they express the rule directly. Use names that tell the truth about ownership, direction and effects. Keep explicit re-exports, a blank line between logical phases and only the comment forms permitted by [Comment hygiene](responsibility.md#comment-hygiene).
 
