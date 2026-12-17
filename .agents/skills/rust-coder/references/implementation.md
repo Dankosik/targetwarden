@@ -8,9 +8,9 @@ If the public Rust API or wire contract changes, run [Session 0](api-architect.m
 
 ## Implementation choice
 
-Use both branches by default. Only in an explicitly requested single-implementation experiment may a local, deterministic change with fixed contracts, one clear design and no cross-module effects run B alone. Exclude API, wire, trust, persistence, concurrency, resource lifetime, recovery and boundary changes. Project requirements take precedence. If uncertain or scope grows, use both branches from the same frozen contract.
+Choose two parallel branches (A & B) when there is a genuine, load-bearing internal design trade-off (such as concurrency/locking model, state representation, or recovery protocol) or when dual-branch delivery is explicitly requested.
 
-For B alone, keep its independent tests, critic, freeze, repairs and audit. Record cross-tests and selection as omitted. Continue with [mutation](#mutation), revision and completion, including independent review. Missing evidence stays pending.
+Choose single-branch **B** when only one natural internal design exists — do not manufacture artificial opposing stances just to run two clones. Single-branch B keeps its independent `whitebox-test-author`, fresh `mech-critic`, production freeze, unified repair pass, audit Step 1, [mutation](#mutation), cold revision, and independent review, while recording cross-tests and selection as omitted. If scope grows into a real architectural fork, branch both A and B from the frozen contract.
 
 ## Independent implementations
 

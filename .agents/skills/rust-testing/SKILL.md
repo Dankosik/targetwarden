@@ -1,14 +1,15 @@
 ---
 name: rust-testing
 description: >-
-  Rust testing strategy and audit: minimal proving layer, Mutation Mental Test, compile_fail
-  doctests, paused Tokio time vs real I/O, deterministic sync, and zero tests on scripts/CI/infra.
+  Rust testing strategy and audit: minimal proving layer, Mutation Mental Test & cargo-mutants,
+  compile_fail doctests, paused Tokio time vs real I/O, deterministic sync, and nextest/filtered
+  zero-test traps.
 license: MIT OR Apache-2.0
 ---
 
 # Rust Testing
 
-Which plausible contract violation would break this test? Pick the narrowest layer where the distinction is observable. Keep the decisive input, event order, and an expected result derived independently of the implementation visible in the test body. A small local helper can hide transport wiring and return the real response. Respect role boundaries and file freezes.
+Apply the Mutation Mental Test: which plausible contract violation would break this test? Pick the narrowest layer where the distinction is observable. Keep the decisive input, event order, and an expected result derived independently of the implementation visible in the test body. A small local helper can hide transport wiring and return the real response. Respect role boundaries and file freezes.
 
 - Verify pure logic directly by passing clocks, IDs, or seeds as parameters (no mock `Clock`/`Rng` traits); verify public contracts through the public API or client. Reserve inline `#[cfg(test)]` for private algorithms and unreachable internal ceilings.
 - Verify HTTP middleware, auth precedence, and extractors on a mounted `Router` via `tower::ServiceExt::oneshot`. Verify sockets, framing, and cancellation over local loopback (`127.0.0.1:0`).

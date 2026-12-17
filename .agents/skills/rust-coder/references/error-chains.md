@@ -4,7 +4,7 @@ A caller should know what failed, where and what to do next. Separate remedies w
 
 Keep both ends of a broken relation and the relevant location. Render a cause only once.
 
-Carry outer context such as a file path through parse errors too. Keep the inner entry, field or line and the original cause. Let `source()` own that cause and omit it on leaf errors. Use transparent routing only when adding no context. Avoid blanket conversions that lose the operation. Keep messages lowercase without trailing punctuation and stable metric labels separate.
+Carry outer context such as a file path through parse errors too. Keep the inner entry, field, or line and the original cause. Let `source()` own that cause and omit it on leaf errors. Use transparent routing (`#[error(transparent)]`) only when adding no context. Avoid blanket `#[from]` / `impl From<E>` conversions that lose which operation failed. Keep messages lowercase without trailing punctuation and stable metric labels separate.
 
 Return rejected owned data through `into_payload(self)`. Implement redacted `Debug` without requiring `T: Debug`. Exclude secrets, PII and raw untrusted values from every layer, including deserialization, `Display` and the entire source chain.
 

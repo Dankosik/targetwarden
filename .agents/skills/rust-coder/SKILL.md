@@ -1,21 +1,21 @@
 ---
 name: rust-coder
 description: >-
-  MANDATORY when writing, designing, or refactoring Rust crates, public APIs, types, errors, or
-  modules: honest type representation, ownership, deep seams, Deletion Test,
+  Use for every Rust code change: writing, designing, or refactoring crates, public APIs, types
+  (parse-don't-validate, typestate), ownership, Error::source() chains, deep seams, Deletion Test,
   and Edition 2024 craft.
 license: MIT OR Apache-2.0
 ---
 
 # Rust Coder
 
-Write Edition 2024 Rust that a maintainer can read forward. After a call they should know what changed, what they still own and what a failure leaves behind. Fail closed on invalid input and bound the work before refining the expression. Use the simplest form that makes those guarantees clear.
+Write Edition 2024 Rust that a maintainer can read forward. After a call they should know what changed, what they still own, and what a failure leaves behind. Fail closed on invalid input and bound work before refining the expression. Use the simplest form that makes those guarantees clear.
 
-Only the coordinator reads [routing and completion](references/pipeline.md) and, when triggered, the [full workflow](references/implementation.md). Work only on your assigned phase. Invoke [engineering-craft](../engineering-craft/SKILL.md) before designing a nontrivial mechanism or public boundary. Check `std`, `Cargo.toml` and [rust-dependencies](../rust-dependencies/SKILL.md) before building a utility.
+For change routing, verification tiers, and multi-phase delivery, read [routing and completion](references/pipeline.md). Work only on your assigned phase. Invoke [engineering-craft](../engineering-craft/SKILL.md) before designing a nontrivial mechanism or public boundary. Check `std`, `Cargo.toml`, and [rust-dependencies](../rust-dependencies/SKILL.md) before building a utility.
 
 ## Before editing
 
-Use project instructions and matching `rust-*` skills. Read the rules for decisions you face. Open examples only for the specific cases in the last column. A path match alone doesn't mean the contract is changing. Keep sound code. Judge a proposed simplification by what becomes easier to verify, such as which writes precede a fallible call.
+Use project instructions and matching `rust-*` skills. Read the rules for decisions you face. Open examples only for the specific cases in the last column. A path match alone does not mean the contract is changing — keep sound code. Judge a proposed simplification by what becomes easier to verify, such as which writes precede a fallible call.
 
 | Decision | Rules | Examples |
 | --- | --- | --- |
@@ -28,14 +28,8 @@ Use project instructions and matching `rust-*` skills. Read the rules for decisi
 
 ## What should be visible in the code?
 
-A caller should see the choice they make. Name distinct roles and modes. Preserve ordinary optional values, stored booleans and immediately unpacked pairs. Give each invariant one owner across all entry points. Validate once before allocation, retain the checked value and commit only what was validated. A valid request does not prove there is still room in the queue after waiting for the lock.
+- **Honest types and single ownership of invariants:** let callers see the choice they make (name distinct roles and modes; preserve ordinary `Option`s, stored booleans, and immediately unpacked pairs). Give each invariant one owner across all entry points, validate once before allocation, retain the checked value, and commit only what was validated (a valid request does not prove queue capacity after waiting for a lock).
+- **Explicit effects, ownership, and failures:** let types, ownership, and `std` enforce rules directly. Borrow for inspection and move on last use. Keep the order of validation, mutation, and publication visible. Classify closed outcomes exhaustively, preserve failure distinctions, return rejected payloads, and keep secrets out of every diagnostic.
+- **Public contract first:** place public types and signatures before private mechanics, keep `lib.rs` an index of private modules and explicit named exports, carry meaning in names/types/tests with no explanatory comments outside [Comment hygiene](references/responsibility.md#comment-hygiene), and never introduce `unwrap()`, `expect()`, or `panic!` in production libraries.
 
-Let types, ownership and the standard library express the rules they can enforce directly. Borrow for inspection and move on last use. Keep effects visible, especially the order of validation, mutation and publication. Classify closed outcomes exhaustively. Preserve failure distinctions, return rejected payloads and keep secrets out of every diagnostic.
-
-Put the public contract before private mechanics. Keep `lib.rs` an index of private modules and explicit named exports. Use domain names, types, assertions and tests to carry meaning. No explanatory comments outside the three exceptions in [Comment hygiene](references/responsibility.md#comment-hygiene). Never introduce `unwrap()`, `expect()` or `panic!` in production libraries.
-
-## Phase briefs
-
-[API design](references/api-architect.md) · [API critique](references/api-critic.md) · [Tests](references/whitebox-test-author.md) · [Mechanism critique](references/mech-critic.md) · [Audit](references/post-green-audit.md) · [Selection](references/design-synthesizer.md) · [Mutation triage](references/mutation-triage.md) · [Revision](references/revision-pass.md)
-
-Meet the assigned verification contract. Standalone crates require formatting, tests and strict library Clippy with pedantic and no-panic lints. The coordinator records edge fixes, reading improvements, independent review and outstanding evidence.
+Meet the assigned verification contract: standalone crates require `cargo fmt`, tests, and strict library Clippy with pedantic and no-panic lints.

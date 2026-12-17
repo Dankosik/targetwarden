@@ -38,7 +38,7 @@ Compute a deadline once. Use `Instant::now().checked_add(limit)` for untrusted d
 
 When deadline expiration closes admission, put `&mut deadline` first under `biased;`. For a finite set after closing admission, drain already-ready completions even at zero remaining budget if the contract requires it. An unbounded stream of ready events can starve shutdown — verify priority under both `biased;` and `CancellationToken::run_until_cancelled`.
 
-Never race unguarded partial-progress futures (`read_exact`, `write_all`, open SQL queries, `Transaction::commit()`). Account for bytes already consumed and external side effects: cancelling an `.await` never proves rollback.
+Never race cancel-unsafe partial-progress futures (`read_exact`, `write_all`, open SQL queries, `Transaction::commit()`). Account for bytes already consumed and external side effects: cancelling an `.await` never proves rollback.
 
 ## Claims and wakeups
 

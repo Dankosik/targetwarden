@@ -18,13 +18,13 @@ Normalize all `4xx`/`5xx` application and framework rejections (`Path`, `Query`,
 
 ## What survives a retry?
 
-Re-check current permissions on idempotent replays too. For `Idempotency-Key` writes, use `#[serde(deny_unknown_fields)]` for closed request shapes [without flattening](https://serde.rs/container-attrs.html#deny_unknown_fields), bind the key to `(tenant, caller, method, route, canonical body, preconditions)`, return `422` on mismatch (without mutating state or evicting warm caches) and `409` on an in-flight duplicate, and cache only terminal outcomes (`2xx` and deterministic failures). Distinguish omitted fields from explicit `null` on partial updates.
+Re-check current permissions on idempotent replays too. For `Idempotency-Key` writes, use `#[serde(deny_unknown_fields)]` for closed request shapes [without flattening](https://serde.rs/container-attrs.html#deny_unknown_fields), bind the key to `(tenant, caller, method, route, canonical body, preconditions)`, return `422` on mismatch (without mutating state or evicting warm caches) and `409` on an in-flight duplicate, and cache only terminal outcomes (`2xx` and deterministic failures). Distinguish omitted fields from explicit `null` on partial updates (`Option<Option<T>>` or a tri-state `PATCH` enum).
 
 For `If-Match`, verify `404` vs `412` precedence per [RFC 9110 §13.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.2.1). For `If-None-Match`, support tag lists, `*`, and weak tags (`W/"..."`). Align transport body limits (`DefaultBodyLimit`) with domain payload budgets including JSON framing and escaping, rejecting oversized bodies before unbounded allocation.
 
 ## Who owns work after headers flush?
 
-Request-admission limits often release when response headers flush. Separate that permit from streaming lifetimes: on SSE responses, tie a `CancellationToken` drop guard to the response body while keeping the backend bulkhead permit on a deadline-bounded producer task. On streaming downloads holding downstream connections or cursors, enforce poll-independent wall-clock reclamation even if the client stops reading. Once headers flush, signal failure through the stream's error event and close cleanly — the HTTP status code can no longer change.
+Request-admission layers (such as Tower `ConcurrencyLimitLayer`) often release their permit when response headers flush. Separate that permit from streaming lifetimes: on SSE responses, tie a `CancellationToken` drop guard to the response body while keeping the backend bulkhead permit on a deadline-bounded producer task. On streaming downloads holding downstream connections or cursors, enforce poll-independent wall-clock reclamation even if the client stops reading. Once headers flush, signal failure through the stream's error event and close cleanly — the HTTP status code can no longer change.
 
 ## How to verify compatibility
 

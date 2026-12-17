@@ -1,15 +1,15 @@
 ---
 name: engineering-craft
 description: >-
-  Design deep modules and clean seams before writing code, scripts, CI glue, or non-trivial
-  refactors: Native-First leverage, Deletion Test, Design It Twice, zero scripts-on-scripts,
-  and zero unit tests on scripts, CI, infrastructure, or test utilities.
+  Design deep modules, clean seams, and minimal tooling before writing code, abstractions,
+  non-trivial refactors, or build/CI glue: Native-First leverage, Deletion Test, Design It Twice,
+  and native validators over wrapper scripts or harness unit tests.
 license: MIT OR Apache-2.0
 ---
 
 # Engineering Craft & Deep-Module Design
 
-Design deep modules and stable seams before writing code. For Rust types, errors, ownership, and the change pipeline, use [rust-coder](../rust-coder/SKILL.md); for crate and feature selection, use [rust-dependencies](../rust-dependencies/SKILL.md); for independent two-axis verification, use [rust-review](../rust-review/SKILL.md).
+Design deep modules and stable seams before writing code. For Rust types, errors, ownership, and change routing, use [rust-coder](../rust-coder/SKILL.md); for crate and feature selection, use [rust-dependencies](../rust-dependencies/SKILL.md); for independent two-axis verification, use [rust-review](../rust-review/SKILL.md).
 
 ## Shared Design Vocabulary
 
@@ -18,23 +18,22 @@ Use these terms consistently across design, implementation, and review:
 - **Deep module:** substantial behavior and proven invariants hidden behind a narrow, stable interface.
 - **Interface:** everything a caller must know — types, invariants, step order, failures, cancellation, and recovery guarantees.
 - **Seam:** where a module's interface lives and where tests verify it. Extend the highest existing seam until a new one is justified by the Deletion Test, an independent reason to change, or a dependency wall.
-- **Adapter:** a concrete implementation behind a seam (a role, not a size). A single production adapter is legitimate on a real dependency boundary (such as isolating a third-party parser, database, or external transport), never for a test mock.
-- **Leverage & Locality:** depth is measured not by implementation-to-interface line ratio, but by capability per unit of interface complexity (`leverage`) and concentration of edits under one owner (`locality`).
-- **Deletion Test & Human Reading:** if removing a module, type, trait, config key, or wrapper does not scatter complexity across callers or break a dependency wall, delete it. What would each caller have to validate or do in sequence after removal? Every new public item, method, wrapper or mechanism needs a live consumer, an enforced invariant or a dependency boundary. A maintainer may start at the failure. Can they decide whether to retry without reconstructing the sequence inside the module? Keep mode, ownership and effects visible. Prefer fewer concepts and states over terse names, mutations hidden in chains or pass-through wrappers.
+- **Adapter:** a concrete implementation behind a seam (a role, not a size). A single production adapter is justified on a real dependency boundary (third-party parser, database, external transport), never solely for a test mock.
+- **Leverage & Locality:** depth is capability per unit of interface complexity (`leverage`) and concentration of edits under one owner (`locality`), not line-count ratio.
+- **Deletion Test & Human Reading:** if removing a module, type, trait, config key, or wrapper does not scatter complexity across callers or break a dependency wall, delete it. Ask what each caller would have to validate or sequence after removal, and whether a maintainer starting at a failure can decide whether to retry without reconstructing hidden internals. Every new public item or mechanism needs a live consumer, enforced invariant, or dependency wall.
 
 ## Utility Scripts and Verification
 
-- **Direct native stack tools over scripts-on-scripts:** invoke native tools directly (`cargo`, `git`, `docker compose`, `hyperfine`, `rg`, `jq`). A custom script, flag, or task target is justified only when the native command cannot cover a live maintainer or CI scenario — instead of wrapping a wrapper or building a multi-mode script framework, remove the layer and keep the minimal linear invocation.
-- **Prove behavior with what actually runs it:** verify scripts, CI workflows, and infrastructure with native validators (`actionlint`, `zizmor`, `shellcheck`, `ruff`, `cargo fmt`, `cargo clippy`, `docker compose config`), real product tests, and live smoke runs on real inputs.
-- **Zero unit tests on scripts, CI, infrastructure, or test utilities:** do not write or keep unit, grep, or mock tests for utility scripts, CI workflows, infrastructure configs, build glue, or test helpers; do not introduce command mocks, fake clocks, or DI hooks solely to test harness code. Instead, verify with native validators and live runs on real inputs; when removing glue, delete all its fixtures, flags, and callers in the same change.
+- **Native tools over scripts-on-scripts:** invoke native tools directly (`cargo`, `git`, `docker compose`, `hyperfine`, `rg`, `jq`). Add a custom script, flag, or task target only when the native command cannot cover a live maintainer or CI scenario; remove wrapper layers rather than expanding them.
+- **Zero unit tests on scripts, CI, infrastructure, or test utilities:** verify glue with native validators (`actionlint`, `zizmor`, `shellcheck`, `ruff`, `cargo clippy`, `docker compose config`), real product tests, and live smoke runs on real inputs — never unit, grep, or mock tests, fake clocks, or DI hooks added solely to test harness code. When removing glue, delete its fixtures, flags, and callers in the same change.
 
 ## Design Order Before Code
 
-1. **Native-First and Existing Owner (Brownfield & Greenfield):** check `std`, the database/platform primitives, `Cargo.toml`, and existing workspace owners first. In existing code, extend or converge consumers onto one owner of the rule (tracing the invariant across every caller, decoder, and sibling path) instead of creating a parallel copy. For new work, study mature prior art and adapt it to repository boundaries ([rust-dependencies](../rust-dependencies/SKILL.md)).
-2. **Narrow Seam, Positive Admission, and Linear Flow:** at an admission or state-transition boundary, one exhaustive positive rule (allowlist) decides validity, and protected operations consume the proven type of that decision. Ensure callers on success, failure, or cancellation do not coordinate hidden step order or resource lifetimes; verify at the narrowest honest layer ([rust-testing](../rust-testing/SKILL.md)).
-3. **Design It Twice on Irreversible Seams:** for a database schema, public contract, recovery protocol, or cross-module seam, compare materially different designs (using contrasting read-only `architect` passes on larger tasks) on `leverage`, `locality`, and failure/cancellation resilience.
-4. **Locality, Zero Residue, and Ratchet:** split files by independent reasons to change (Rule of Two at the second consumer of the same invariant), delete superseded code and stale references in the same change, and promote recurring deterministic defects into Clippy lints, `clippy.toml`, or CI checks.
+1. **Native-First & Single Owner:** check `std`, platform/DB primitives, `Cargo.toml`, and existing workspace owners first ([rust-dependencies](../rust-dependencies/SKILL.md)). Converge consumers onto one owner of each invariant instead of creating parallel copies.
+2. **Narrow Seam & Positive Admission:** decide validity with one exhaustive positive allowlist at the boundary and pass the proven type inward so callers never coordinate hidden step order or resource lifetimes; verify at the narrowest honest layer ([rust-testing](../rust-testing/SKILL.md)).
+3. **Design It Twice on Irreversible Seams:** for database schemas, public/wire contracts, recovery protocols, or cross-module seams with real trade-offs, compare materially different designs on `leverage`, `locality`, and failure/cancellation resilience before committing.
+4. **Zero Residue & Mechanical Ratchet:** split files only by independent reasons to change (Rule of Two on the second consumer of an invariant), delete superseded code in the same change, and promote recurring deterministic defects into Clippy lints, `clippy.toml`, or CI checks.
 
 ## Done When
 
-- The solution builds on native primitives or mature dependencies with one owner per invariant, passes the Deletion Test and dependency boundaries, and every protected invariant has a falsifiable check at its public seam.
+- The solution builds on native primitives or mature dependencies with one owner per invariant, passes the Deletion Test and dependency boundaries, and has falsifiable checks at its public seam.
