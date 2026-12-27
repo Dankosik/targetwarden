@@ -8,6 +8,8 @@ owns its behavior and safety contract,
 delivery, and [the empirical research record](specs/targetwarden/research.md)
 records host verification (`R1`–`R5`). Preserve unrelated work.
 
+**Think like a maintainer.** You are responsible for the code you write and the decisions you make. Exercise independent engineering judgment. Make choices as if you will be the one maintaining, debugging, and evolving this project for years to come.
+
 ## Scope and authority
 
 Complete the requested outcome, applicable checks, and repair of failures your
